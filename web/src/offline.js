@@ -29,3 +29,21 @@ export async function syncQueuedTrades(store, write) {
   }
   return failed;
 }
+
+// Only the local queue boundary accepts the retired single-strategy field.
+// Keep the original queue entry intact until the atomic server write is confirmed.
+export function normalizeQueuedTrade(entry) {
+  if (!entry?.payload || typeof entry.payload !== 'object' || Array.isArray(entry.payload)) {
+    throw new Error('离线交易格式错误，记录已保留。');
+  }
+  const { strategy_id: legacyId, ...payload } = entry.payload;
+  const strategyIds = entry.strategyIds === undefined
+    ? (legacyId == null ? [] : [legacyId])
+    : entry.strategyIds;
+  const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!Array.isArray(strategyIds) || strategyIds.some(id => typeof id !== 'string' || !uuid.test(id))
+      || new Set(strategyIds.map(id => id.toLowerCase())).size !== strategyIds.length) {
+    throw new Error('离线交易策略格式错误，记录已保留。');
+  }
+  return { ...entry, payload, strategyIds: [...strategyIds] };
+}
