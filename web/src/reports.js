@@ -1,4 +1,4 @@
-import { tradeDay } from './analytics.js';
+import { strategyNamesOf, tradeDay } from './analytics.js';
 import { client, unwrap } from './data.js';
 import { serverInput } from './metrics.js';
 
@@ -8,7 +8,7 @@ export const exportColumns = [
   ['final_net_pnl','最终净盈亏 USD'], ['initial_risk_amount','初始风险 USD'], ['r_multiple','R 值'],
   ['open_price','开仓价'], ['close_price','平仓价'], ['quantity','仓位数量'], ['quantity_unit','仓位单位'],
   ['initial_stop_price','初始止损价'], ['final_stop_price','最终止损价'],
-  ['strategy','策略'], ['review_notes','复盘笔记'],
+  ['strategy','关联策略'], ['review_notes','复盘笔记'],
 ];
 
 export function reportTrades(workspace, scope, cycleId, start, end) {
@@ -25,7 +25,6 @@ export function reportTrades(workspace, scope, cycleId, start, end) {
 
 export function exportRows(trades, workspace) {
   const cycles = new Map(workspace.cycles.map(c => [c.id, c.name || '周期 ' + c.cycle_number]));
-  const strategies = new Map(workspace.strategies.map(s => [s.id, s.name]));
   return trades.map(t => ({
     cycle: cycles.get(t.cycle_id) ?? null, symbol_code: t.symbol_code,
     direction: t.direction === 'long' ? '做多' : '做空',
@@ -35,7 +34,7 @@ export function exportRows(trades, workspace) {
     initial_risk_amount: t.initial_risk_amount, r_multiple: t.r_multiple,
     open_price: t.open_price, close_price: t.close_price, quantity: t.quantity, quantity_unit: t.quantity_unit,
     initial_stop_price: t.initial_stop_price, final_stop_price: t.final_stop_price,
-    strategy: strategies.get(t.strategy_id) ?? null, review_notes: t.review_notes,
+    strategy: strategyNamesOf(t, workspace.strategies).join('、') || '未分类', review_notes: t.review_notes,
   }));
 }
 
