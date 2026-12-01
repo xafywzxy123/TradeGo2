@@ -2,7 +2,7 @@ import './style.css';
 import { offlineStore, syncQueuedTrades } from './offline.js';
 import { bindPwaControls, pwaControls } from './install.js';
 import { dataFile, downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport } from './reports.js';
-import { calendarDays, groupTrades, shiftMonth, tradeDay, tradeStatistics } from './analytics.js';
+import { calendarDays, groupTrades, shiftMonth, strategyBreakdown, strategyIdsOf, tradeDay, tradeStatistics } from './analytics.js';
 import { imageStage, readImages, signImages, stages, uploadImage, validateImage } from './images.js';
 import { client, readTradeTags, readWorkspace, redirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade, writeTradeWithStrategies, writeQueuedTrade } from './data.js';
 import { cashDelta, curves, money, serverInput, serverTime, summarize } from './metrics.js';
@@ -11,7 +11,6 @@ const root = document.querySelector('#app');
 const dialog = document.querySelector('#editor');
 const symbols = ['XAUUSD', 'BTCUSD', 'ETHUSD'];
 const strategyActive = s => s.is_active !== false && !s.deleted_at;
-const strategyIdsOf = trade => Array.isArray(trade?.strategy_ids) ? trade.strategy_ids : trade?.strategy_id ? [trade.strategy_id] : [];
 const strategyDirection = { long: '做多', short: '做空', both: '双向' };
 const cashTypes = { deposit: '存入', withdrawal: '取出', adjustment: '调整' };
 const state = { user: null, workspace: null, cycle: null, page: 'overview', authMode: 'login', period: 'day', allAnalytics: false, analyticsSymbol: '', analyticsStrategy: '', month: null, day: null };
@@ -199,9 +198,10 @@ function render() {
   const points = curves(cycle?.initial_capital ?? account.initial_capital, live, flows);
   const metric = summarize(live);
   const tabs = { overview: '概览', trades: '交易记录', analytics: '交易统计', calendar: '交易日历', reports: '导出报告', funds: '资金管理', library: '策略与标签', recycle: '回收站' };
-  const analysisTrades = (state.allAnalytics ? trades.filter(t => !t.deleted_at) : live).filter(t =>
-    (!state.analyticsSymbol || t.symbol_code === state.analyticsSymbol) &&
-    (!state.analyticsStrategy || (state.analyticsStrategy === 'none' ? !strategyIdsOf(t).length : strategyIdsOf(t).includes(state.analyticsStrategy))));
+  const strategyScope = (state.allAnalytics ? trades.filter(t => !t.deleted_at) : live).filter(t =>
+    !state.analyticsSymbol || t.symbol_code === state.analyticsSymbol);
+  const analysisTrades = strategyScope.filter(t =>
+    !state.analyticsStrategy || (state.analyticsStrategy === 'none' ? !strategyIdsOf(t).length : strategyIdsOf(t).includes(state.analyticsStrategy)));
   const currentMonth = serverInput(new Date().toISOString()).slice(0, 7);
   const latestTrade = live.find(t => t.closed_at);
   const month = state.month ?? (latestTrade ? tradeDay(latestTrade).slice(0, 7) : currentMonth);
@@ -227,7 +227,7 @@ function render() {
       ${points.length < 2 ? '<div class="empty">录入交易或资金流水后显示曲线</div>' : '<canvas id="chart" role="img" aria-label="资金曲线图"></canvas>'}</section>` : ''}
     ${state.page === 'funds' ? renderFunds(cycle, account, flows, points.at(-1).equity) :
     state.page === 'library' ? renderLibrary(strategies, tags) :
-    state.page === 'analytics' ? renderAnalytics(analysisTrades, strategies, state.period, state.allAnalytics, state.analyticsSymbol, state.analyticsStrategy) :
+    state.page === 'analytics' ? renderAnalytics(analysisTrades, strategies, state.period, state.allAnalytics, state.analyticsSymbol, state.analyticsStrategy, strategyScope) :
     state.page === 'calendar' ? renderCalendar(live, month, state.day) :
     state.page === 'reports' ? renderReports(cycle) : `<section class="card"><div class="section-head"><h2>${recycled ? '已删除交易' : state.page === 'overview' ? '最近交易' : '全部交易'}</h2>
       <span class="muted">${recycled ? trades.filter(t => t.deleted_at).length : live.length} 笔</span></div>
@@ -307,7 +307,7 @@ function render() {
 
 
 
-function renderAnalytics(trades, strategies, period, all, symbol, strategy) {
+function renderAnalytics(trades, strategies, period, all, symbol, strategy, strategyScope = trades) {
   const summary = tradeStatistics(trades);
   const groups = groupTrades(trades, period).slice(-30);
   const max = groups.reduce((value, group) => Math.max(value, Math.abs(group.net)), 0);
@@ -335,7 +335,20 @@ function renderAnalytics(trades, strategies, period, all, symbol, strategy) {
         `<div class="bar-row"><time>${group.key}</time><div class="bar-track" aria-hidden="true">
         <span class="${group.net < 0 ? 'loss-bar' : ''}" style="width:${max ? Math.abs(group.net) / max * 100 : 0}%"></span></div>
         <span class="${group.net < 0 ? 'negative' : group.net > 0 ? 'positive' : ''}">${money(group.net)}</span><small>${group.count} 笔</small></div>`).join('')}</div>`
-        : '<div class="empty">没有可分组的交易</div>'}</section>`;
+        : '<div class="empty">没有可分组的交易</div>'}</section>${renderStrategyBreakdown(strategyScope, strategies)}`;
+}
+
+function renderStrategyBreakdown(trades, strategies) {
+  const groups = strategyBreakdown(trades, strategies);
+  const ratio = value => value === Infinity ? '∞' : value == null ? '—' : value.toFixed(2);
+  return `<section class="card"><div class="section-head"><h2>策略独立统计</h2></div>
+    <p class="muted">跟随周期及品种筛选；多策略交易计入各关联策略，整体总计只计一次，各组数据不可相加。</p>
+    ${groups.length ? `<ul class="catalog">${groups.map(g => `<li><div>
+      <strong>${html(g.name)}${g.inactive ? '（已停用）' : ''}</strong>
+      <p class="muted">${g.count} 笔 · 胜率 ${g.winRate == null ? '—' : (100*g.winRate).toFixed(2)+'%'}</p>
+      <p class="muted">PF ${ratio(g.profitFactor)} · 平均 R ${ratio(g.meanR)} · 最大回撤 ${money(g.drawdown)}</p>
+      <p class="muted">均盈 ${g.averageWin == null ? '—' : money(g.averageWin)} · 均亏 ${g.averageLoss == null ? '—' : money(g.averageLoss)} · 期望 ${g.expectancy == null ? '—' : money(g.expectancy)}</p>
+      </div><strong class="${g.net > 0 ? 'positive' : g.net < 0 ? 'negative' : ''}">${money(g.net)}</strong></li>`).join('')}</ul>` : '<div class="empty">暂无策略统计</div>'}</section>`;
 }
 
 function renderCalendar(trades, month, chosen) {
@@ -415,7 +428,7 @@ function bindReports(cycle) {
       notice(form, '正在生成 PDF…');
       const label = scope === 'cycle' ? title(cycle) : scope === 'date' ? start + ' 至 ' + end : '全部周期';
       const { makePdf } = await import('./pdf-report.js');
-      const { file, skipped } = await makePdf({ label, trades, rows, selectedStages:values.getAll('stages'),
+      const { file, skipped } = await makePdf({ label, trades, rows, strategies: workspace.strategies, selectedStages:values.getAll('stages'),
         progress: (current,total) => notice(form, '正在处理交易截图 ' + current + '/' + total + '…'),
       });
       let saved = false;
