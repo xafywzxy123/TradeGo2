@@ -20,3 +20,6 @@
 新运行 46704893378 在查询时 pending；尚无本轮导出测试通过的结果，也未确认 Pages 发布成功。本地容器无法解析 github.com，无法在本地克隆安装运行。不能声称四种文件实际测试已通过。
 CI 完成后应检查 build、Test offline browser flow、Publish verified preview、Verify published shell。失败则查看具体 job logs 修复并重跑。
 实际设备、实际 Supabase Storage PDF 覆盖、空白数据库重放仍待验收；继续保留旧 strategy_id 和兼容桥接。
+
+## 44.8.11.2 验收更新（2026-12-02 北京时间）
+运行 46704893378 已完成，build、离线浏览器、预览发布和 shell 验证均成功。分支之后仅增加本验收文档。此成功运行仍测试了已被最终产品决策取消的 CSV/XLSX/JSON 导出，不代表最终产品验收通过。现修正为仅 PDF（当前周期、全部周期、自定义日期），保留模拟覆盖验证；新测试待执行。真实 Storage 验收和旧 strategy_id 清理仍待完成。

@@ -2,15 +2,6 @@ import { strategyNamesOf, tradeDay } from './analytics.js';
 import { client, unwrap } from './data.js';
 import { serverInput } from './metrics.js';
 
-export const exportColumns = [
-  ['cycle','周期'], ['symbol_code','品种'], ['direction','方向'],
-  ['opened_at','开仓时间 UTC+2'], ['closed_at','平仓时间 UTC+2'],
-  ['final_net_pnl','最终净盈亏 USD'], ['initial_risk_amount','初始风险 USD'], ['r_multiple','R 值'],
-  ['open_price','开仓价'], ['close_price','平仓价'], ['quantity','仓位数量'], ['quantity_unit','仓位单位'],
-  ['initial_stop_price','初始止损价'], ['final_stop_price','最终止损价'],
-  ['strategy','关联策略'], ['review_notes','复盘笔记'],
-];
-
 export function reportTrades(workspace, scope, cycleId, start, end) {
   return workspace.trades.filter(trade => {
     if (trade.deleted_at) return false;
@@ -36,34 +27,6 @@ export function exportRows(trades, workspace) {
     initial_stop_price: t.initial_stop_price, final_stop_price: t.final_stop_price,
     strategy: strategyNamesOf(t, workspace.strategies).join('、') || '未分类', review_notes: t.review_notes,
   }));
-}
-
-export function csvText(rows) {
-  const csvCell = value => {
-    if (value == null) return '';
-    if (typeof value === 'number') return String(value);
-    const text = /^[\s\uFEFF]*[=+\-@]|^[\t\r\n]/.test(value) ? "'" + value : String(value);
-    return '"' + text.replaceAll('"','""') + '"';
-  };
-  return '\uFEFF' + [
-    exportColumns.map(([,label]) => csvCell(label)),
-    ...rows.map(row => exportColumns.map(([key]) => csvCell(row[key]))),
-  ].map(cells => cells.join(',')).join('\r\n');
-}
-
-export async function dataFile(format, rows) {
-  if (format === 'csv') return new Blob([csvText(rows)], { type:'text/csv;charset=utf-8' });
-  if (format === 'json') return new Blob([JSON.stringify({
-    version: 1, currency: 'USD', timezone: 'UTC+02:00', trades: rows,
-  }, null, 2)], { type:'application/json' });
-  const { default: ExcelJS } = await import('exceljs/dist/exceljs.min.js');
-  const workbook = new ExcelJS.Workbook();
-  const sheet = workbook.addWorksheet('交易记录', { views:[{ state:'frozen',ySplit:1 }] });
-  sheet.columns = exportColumns.map(([key,header]) => ({key,header,width:key === 'review_notes' ? 45 : 21}));
-  sheet.addRows(rows);
-  sheet.getRow(1).font = {bold:true};
-  sheet.autoFilter = {from:{row:1,column:1},to:{row:1,column:exportColumns.length}};
-  return new Blob([await workbook.xlsx.writeBuffer()], {type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'});
 }
 
 const reportBucket = () => client.storage.from('trade-reports');

@@ -1,7 +1,7 @@
 import './style.css';
 import { offlineStore, syncQueuedTrades } from './offline.js';
 import { bindPwaControls, pwaControls } from './install.js';
-import { dataFile, downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport } from './reports.js';
+import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport } from './reports.js';
 import { calendarDays, groupTrades, shiftMonth, strategyBreakdown, strategyIdsOf, tradeDay, tradeStatistics } from './analytics.js';
 import { imageStage, readImages, signImages, stages, uploadImage, validateImage } from './images.js';
 import { client, readTradeTags, readWorkspace, redirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade, writeTradeWithStrategies, writeQueuedTrade } from './data.js';
@@ -372,18 +372,17 @@ function renderCalendar(trades, month, chosen) {
 }
 
 function renderReports(cycle) {
-  return `<section class="card"><div class="section-head"><h2>导出交易</h2></div>
+  return `<section class="card"><div class="section-head"><h2>PDF 交易报告</h2></div>
     <form id="report-form"><div class="fields">
       <label>范围<select name="scope">
         ${cycle ? '<option value="cycle">当前周期</option>' : ''}
         <option value="all">全部周期</option><option value="date">自定义日期</option></select></label>
-      <label>格式<select name="format"><option value="csv">CSV</option><option value="xlsx">XLSX</option>
-        <option value="json">JSON</option><option value="pdf">PDF</option></select></label>
+      <p class="muted">格式：PDF</p>
     </div><div id="report-dates" class="fields" hidden>
       <label>开始日期 · UTC+2<input name="start" type="date" disabled required></label>
       <label>结束日期 · UTC+2<input name="end" type="date" disabled required></label>
     </div>
-    <fieldset id="report-images" hidden><legend>PDF 包含的截图</legend><div class="tag-options">
+    <fieldset id="report-images"><legend>PDF 包含的截图</legend><div class="tag-options">
       ${Object.entries(stages).map(([id,label]) => `<label class="check"><input type="checkbox" name="stages"
         value="${id}" ${['entry','exit'].includes(id) ? 'checked' : ''}>${label}</label>`).join('')}
     </div></fieldset>
@@ -397,7 +396,6 @@ function bindReports(cycle) {
   const form = root.querySelector('#report-form');
   if (!form) return;
   const scopeField = form.elements.namedItem('scope');
-  const formatField = form.elements.namedItem('format');
   const workspace = state.workspace;
   const userId = state.user.id;
   scopeField.onchange = () => {
@@ -405,13 +403,9 @@ function bindReports(cycle) {
     dates.hidden = scopeField.value !== 'date';
     dates.querySelectorAll('input').forEach(input => { input.disabled = dates.hidden; });
   };
-  formatField.onchange = () => {
-    form.querySelector('#report-images').hidden = formatField.value !== 'pdf';
-  };
   form.onsubmit = event => {
     event.preventDefault();
     submit(form, async values => {
-      const format = values.get('format');
       const scope = values.get('scope');
       const start = values.get('start');
       const end = values.get('end');
@@ -420,11 +414,6 @@ function bindReports(cycle) {
       if (!trades.length) throw new Error('该范围没有可导出的交易。');
       const rows = exportRows(trades, workspace);
       const filename = 'TradeGo-' + (scope === 'cycle' ? 'cycle-' + cycle.cycle_number : scope === 'date' ? start + '_' + end : 'all');
-      if (format !== 'pdf') {
-        downloadFile(await dataFile(format, rows), filename + '.' + format);
-        notice(form, '已生成 ' + rows.length + ' 笔交易的导出。');
-        return;
-      }
       notice(form, '正在生成 PDF…');
       const label = scope === 'cycle' ? title(cycle) : scope === 'date' ? start + ' 至 ' + end : '全部周期';
       const { makePdf } = await import('./pdf-report.js');

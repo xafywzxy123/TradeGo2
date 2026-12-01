@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { readFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
-import ExcelJS from 'exceljs';
 import { PDFDocument } from 'pdf-lib';
 
 const user = { id:'test-user', email:'offline@example.invalid', aud:'authenticated', app_metadata:{}, user_metadata:{} };
@@ -145,7 +144,8 @@ try {
   await page.getByRole('cell',{name:'-$5.00',exact:true}).waitFor();
   await page.getByRole('button',{name:'导出报告',exact:true}).click();
   const reportForm = page.locator('#report-form');
-  const format = reportForm.getByLabel('格式');
+  assert.equal(await reportForm.locator('[name=format]').count(),0,'only PDF reports are supported');
+  assert.ok(await reportForm.locator('#report-images').isVisible(),'PDF screenshot options are visible');
   const scope = reportForm.getByLabel('范围');
   const download = async () => {
     const event = page.waitForEvent('download',{timeout:90000});
@@ -155,61 +155,25 @@ try {
     return {name:file.suggestedFilename(),path,bytes:await readFile(path)};
   };
   const expectedNames = '测试策略甲、测试策略乙';
-  const total = rows => rows.reduce((sum,row)=>sum+Number(row.final_net_pnl),0);
-
-  await format.selectOption('json');
-  const json = JSON.parse((await download()).bytes.toString('utf8'));
-  assert.equal(json.currency,'USD');
-  assert.equal(json.timezone,'UTC+02:00');
-  assert.equal(json.trades.length,3);
-  assert.equal(total(json.trades),30);
-  const multi = json.trades.find(t=>t.final_net_pnl===25);
-  assert.equal(multi.strategy,expectedNames);
-  assert.equal(multi.closed_at,'2026-12-01 12:00');
-  assert.equal(json.trades.find(t=>t.final_net_pnl===-5).strategy,'未分类');
-  assert.ok(!json.trades.some(t=>t.symbol_code==='ETHUSD'));
-
-  await format.selectOption('csv');
-  const csv = (await download()).bytes.toString('utf8');
-  assert.ok(csv.startsWith('\uFEFF'));
-  assert.equal(csv.trim().split('\r\n').length,4);
-  assert.ok(csv.includes('"'+expectedNames+'"'));
-  assert.ok(csv.includes('"未分类"'));
-  assert.ok(csv.includes("\"'=1+1\""),'CSV formula injection escaping');
-  assert.ok(!csv.includes('ETHUSD'));
-
-  await format.selectOption('xlsx');
-  const xlsx = await download();
-  const book = new ExcelJS.Workbook();
-  await book.xlsx.load(xlsx.bytes);
-  const sheet = book.getWorksheet('交易记录');
-  assert.equal(sheet.rowCount,4);
-  const headers = sheet.getRow(1).values;
-  const pnlCol = headers.indexOf('最终净盈亏 USD');
-  const strategyCol = headers.indexOf('关联策略');
-  assert.ok(pnlCol>0 && strategyCol>0);
-  const data = [2,3,4].map(n=>({pnl:sheet.getRow(n).getCell(pnlCol).value,
-    strategy:sheet.getRow(n).getCell(strategyCol).value}));
-  assert.equal(data.reduce((sum,row)=>sum+row.pnl,0),30);
-  assert.equal(data.find(row=>row.pnl===25).strategy,expectedNames);
-  assert.equal(data.find(row=>row.pnl===-5).strategy,'未分类');
-
-  // Date-scope uses the MT5 UTC+2 calendar; no deleted trades included.
+  for (const check of await reportForm.locator('[name=stages]').all()) await check.uncheck();
+  const pdfText = path => execFileSync('pdftotext',['-enc','UTF-8',path,'-'],{encoding:'utf8'}).replace(/\s+/g,'');
+  // Both date and all-cycle PDF downloads must exclude deleted trades and never overwrite cycle reports.
   await scope.selectOption('date');
   await reportForm.locator('[name=start]').fill('2026-12-01');
   await reportForm.locator('[name=end]').fill('2026-12-01');
-  await format.selectOption('json');
-  const dated = JSON.parse((await download()).bytes.toString('utf8'));
-  assert.equal(dated.trades.length,3);
-  assert.equal(total(dated.trades),30);
-
+  const dated = await download();
+  assert.ok(dated.name.endsWith('.pdf'));
+  assert.ok(pdfText(dated.path).includes('交易3笔·净盈亏$30.00'));
+  assert.ok(!pdfText(dated.path).includes('ETHUSD'));
+  await scope.selectOption('all');
+  const all = await download();
+  assert.ok(all.name.endsWith('.pdf'));
+  assert.ok(pdfText(all.path).includes('交易3笔·净盈亏$30.00'));
+  assert.equal(reportWrites.length,0);
   await scope.selectOption('cycle');
-  await format.selectOption('pdf');
-  for (const check of await reportForm.locator('[name=stages]').all()) await check.uncheck();
   const firstPdf = await download();
   const pdf = await PDFDocument.load(firstPdf.bytes);
   assert.ok(pdf.getPageCount()>0);
-  const pdfText = path => execFileSync('pdftotext',['-enc','UTF-8',path,'-'],{encoding:'utf8'}).replace(/\s+/g,'');
   const firstText = pdfText(firstPdf.path);
   assert.ok(firstText.includes('交易3笔·净盈亏$30.00'),'PDF total should count each trade only once');
   assert.ok(firstText.includes(expectedNames));
@@ -221,9 +185,11 @@ try {
 
   // Re-generate with changed mock data; the same private object key must be overwritten.
   modern.final_net_pnl=26;
+  const priorReportForm = await reportForm.elementHandle();
   await page.getByRole('button',{name:'刷新',exact:true}).click();
-  await page.waitForFunction(()=>document.querySelector('#report-form')?.querySelector('[name=format]')?.value==='csv');
-  await page.locator('#report-form').getByLabel('格式').selectOption('pdf');
+  await page.waitForFunction(el => !el.isConnected, priorReportForm);
+  await reportForm.waitFor({state:'visible'});
+  await scope.selectOption('cycle');
   for (const check of await page.locator('#report-form [name=stages]').all()) await check.uncheck();
   const secondPdf = await download();
   assert.ok(pdfText(secondPdf.path).includes('交易3笔·净盈亏$31.00'));
@@ -236,7 +202,7 @@ try {
   await reportForm.getByRole('button',{name:'下载本周期最新 PDF'}).click();
   const latest = await latestEvent;
   assert.ok(pdfText(await latest.path()).includes('交易3笔·净盈亏$31.00'));
-  console.log('PASS: actual CSV/XLSX/JSON/PDF downloads, unique trade totals, date scope and mocked PDF overwrite/readback');
+  console.log('PASS: PDF-only reports, unique trade totals, all/date/cycle scopes and mocked PDF overwrite/readback');
 
 } finally {
   await browser.close();
