@@ -4,12 +4,15 @@ import { bindPwaControls, pwaControls } from './install.js';
 import { dataFile, downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport } from './reports.js';
 import { calendarDays, groupTrades, shiftMonth, tradeDay, tradeStatistics } from './analytics.js';
 import { imageStage, readImages, signImages, stages, uploadImage, validateImage } from './images.js';
-import { client, readTradeTags, readWorkspace, redirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade, writeQueuedTrade } from './data.js';
+import { client, readTradeTags, readWorkspace, redirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade, writeTradeWithStrategies, writeQueuedTrade } from './data.js';
 import { cashDelta, curves, money, serverInput, serverTime, summarize } from './metrics.js';
 
 const root = document.querySelector('#app');
 const dialog = document.querySelector('#editor');
 const symbols = ['XAUUSD', 'BTCUSD', 'ETHUSD'];
+const strategyActive = s => s.is_active !== false && !s.deleted_at;
+const strategyIdsOf = trade => Array.isArray(trade?.strategy_ids) ? trade.strategy_ids : trade?.strategy_id ? [trade.strategy_id] : [];
+const strategyDirection = { long: '做多', short: '做空', both: '双向' };
 const cashTypes = { deposit: '存入', withdrawal: '取出', adjustment: '调整' };
 const state = { user: null, workspace: null, cycle: null, page: 'overview', authMode: 'login', period: 'day', allAnalytics: false, analyticsSymbol: '', analyticsStrategy: '', month: null, day: null };
 let loadVersion = 0;
@@ -198,7 +201,7 @@ function render() {
   const tabs = { overview: '概览', trades: '交易记录', analytics: '交易统计', calendar: '交易日历', reports: '导出报告', funds: '资金管理', library: '策略与标签', recycle: '回收站' };
   const analysisTrades = (state.allAnalytics ? trades.filter(t => !t.deleted_at) : live).filter(t =>
     (!state.analyticsSymbol || t.symbol_code === state.analyticsSymbol) &&
-    (!state.analyticsStrategy || (state.analyticsStrategy === 'none' ? !t.strategy_id : t.strategy_id === state.analyticsStrategy)));
+    (!state.analyticsStrategy || (state.analyticsStrategy === 'none' ? !strategyIdsOf(t).length : strategyIdsOf(t).includes(state.analyticsStrategy))));
   const currentMonth = serverInput(new Date().toISOString()).slice(0, 7);
   const latestTrade = live.find(t => t.closed_at);
   const month = state.month ?? (latestTrade ? tradeDay(latestTrade).slice(0, 7) : currentMonth);
@@ -316,7 +319,7 @@ function renderAnalytics(trades, strategies, period, all, symbol, strategy) {
     <label>品种<select id="analysis-symbol"><option value="">全部品种</option>
       ${symbols.map(code => `<option ${code === symbol ? 'selected' : ''}>${code}</option>`).join('')}</select></label>
     <label>策略<select id="analysis-strategy"><option value="">全部策略</option><option value="none" ${strategy === 'none' ? 'selected' : ''}>未选择策略</option>
-      ${strategies.map(s => `<option value="${html(s.id)}" ${s.id === strategy ? 'selected' : ''}>${html(s.name)}${s.deleted_at ? '（已归档）' : ''}</option>`).join('')}</select></label></section>
+      ${strategies.map(s => `<option value="${html(s.id)}" ${s.id === strategy ? 'selected' : ''}>${html(s.name)}${strategyActive(s) ? '' : '（已停用）'}</option>`).join('')}</select></label></section>
     <div class="metrics">${[
       ['总交易',trades.length], ['净盈亏',money(summary.net)], ['胜率',rate(summary.winRate)],
       ['盈利因子',summary.profitFactor == null ? '—' : summary.profitFactor === Infinity ? '∞' : summary.profitFactor.toFixed(2)],
@@ -446,11 +449,11 @@ function bindReports(cycle) {
 }
 
 function renderLibrary(strategies, tags) {
-  const activeStrategies = strategies.filter(s => !s.deleted_at);
+  const orderedStrategies = [...strategies].sort((a, b) => Number(strategyActive(b)) - Number(strategyActive(a)));
   return `<section class="card"><div class="section-head"><h2>交易策略</h2>
     <button class="primary" id="new-strategy">新增策略</button></div>
-    ${activeStrategies.length ? `<ul class="catalog">${activeStrategies.map(s => `<li>
-      <div><strong>${html(s.name)}</strong>${s.description ? `<p class="muted">${html(s.description)}</p>` : ''}</div>
+    ${orderedStrategies.length ? `<ul class="catalog">${orderedStrategies.map(s => `<li>
+      <div><strong>${html(s.name)}</strong><p class="muted">${strategyActive(s) ? '已启用' : '已停用'}${s.symbol_codes?.length ? ' · ' + html(s.symbol_codes.join(' / ')) : ''}${s.direction ? ' · ' + html(strategyDirection[s.direction]) : ''}</p>${s.description ? `<p class="muted">${html(s.description)}</p>` : ''}</div>
       <button data-strategy="${html(s.id)}">编辑</button></li>`).join('')}</ul>` : '<div class="empty">还没有交易策略</div>'}</section>
     <section class="card"><div class="section-head"><h2>错误标签</h2><button class="primary" id="new-tag">新增标签</button></div>
     <ul class="catalog">${tags.map(tag => `<li><div><strong>${html(tag.name)}</strong>
@@ -459,15 +462,32 @@ function renderLibrary(strategies, tags) {
 }
 
 function strategyEditor(strategy) {
+  const checkedSymbols = new Set(strategy?.symbol_codes ?? []);
+  const ruleInput = (key, label) => `<label>${label}<textarea name="${key}" maxlength="5000" rows="4">${html(strategy?.[key])}</textarea></label>`;
   openEditor(strategy ? '编辑策略' : '新增策略', `
     <label>策略名称<input name="name" value="${html(strategy?.name)}" maxlength="50" required></label>
-    <label>策略说明<textarea name="description" maxlength="1000" rows="4">${html(strategy?.description)}</textarea></label>`,
+    <label>策略说明<textarea name="description" maxlength="1000" rows="4">${html(strategy?.description)}</textarea></label>
+    <fieldset><legend>适用品种（选填，可多选）</legend>
+      ${symbols.map(code => `<label class="check"><input type="checkbox" name="symbol_codes" value="${code}" ${checkedSymbols.has(code) ? 'checked' : ''}>${code}</label>`).join('')}</fieldset>
+    <label>交易方向<select name="direction"><option value="">未指定</option>
+      ${Object.entries(strategyDirection).map(([key, label]) => `<option value="${key}" ${strategy?.direction === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+    ${ruleInput('entry_rules', '入场规则（选填）')}
+    ${ruleInput('exit_rules', '出场规则（选填）')}
+    ${ruleInput('risk_rules', '风险管理规则（选填）')}
+    <label class="check"><input name="active" type="checkbox" ${!strategy || strategyActive(strategy) ? 'checked' : ''}>启用策略</label>
+    <p class="muted">停用后不可新增关联，已有交易及历史统计仍保留。</p>`,
     '保存策略', async data => {
       const name = data.get('name').trim();
       if (!name) throw new Error('请输入策略名称。');
-      await writeStrategy({ name, description: data.get('description').trim() || null }, strategy);
-    }, strategy ? () => writeStrategy({ deleted_at: new Date().toISOString() }, strategy) : null,
-    '归档策略', '归档后，新交易无法选择此策略，已有交易仍保留关联。');
+      const selected = data.getAll('symbol_codes');
+      const enabled = data.has('active');
+      const payload = { name, description: data.get('description').trim() || null,
+        symbol_codes: selected.length ? selected : null, direction: data.get('direction') || null,
+        entry_rules: data.get('entry_rules').trim() || null, exit_rules: data.get('exit_rules').trim() || null,
+        risk_rules: data.get('risk_rules').trim() || null, is_active: enabled };
+      if (strategy?.deleted_at && enabled) payload.deleted_at = null;
+      await writeStrategy(payload, strategy);
+    });
 }
 
 function tagEditor(tag) {
@@ -763,7 +783,8 @@ function tradeEditor(trade, recycled = false) {
       '恢复交易', active ? () => writeTrade({ deleted_at: null }, trade) : null);
     return;
   }
-  const strategies = workspace.strategies.filter(s => !s.deleted_at || s.id === trade?.strategy_id);
+  const selectedStrategies = new Set(strategyIdsOf(trade));
+  const strategies = workspace.strategies.filter(s => selectedStrategies.has(s.id) || (active && strategyActive(s)));
   const input = (key, label, step = 'any', extra = '') =>
     `<label>${label}<input name="${key}" type="number" step="${step}" value="${html(trade?.[key])}" ${extra}></label>`;
   openEditor(trade ? '交易详情' : '新增交易', `<fieldset ${active ? '' : 'disabled'}>
@@ -771,10 +792,11 @@ function tradeEditor(trade, recycled = false) {
     <label>方向<select name="direction"><option value="long">做多</option><option value="short" ${trade?.direction === 'short' ? 'selected' : ''}>做空</option></select></label>
     ${input('final_net_pnl', '最终净盈亏（USD）', '0.01', 'required')}
     ${input('initial_risk_amount', '初始风险（USD）', '0.01', 'min="0"')}
-    <label>策略<select name="strategy_id"><option value="">未选择</option>
-      ${strategies.map(s => `<option value="${html(s.id)}" ${s.id === trade?.strategy_id ? 'selected' : ''}>${html(s.name)}${s.deleted_at ? '（已归档）' : ''}</option>`).join('')}</select></label>
     <label>开仓时间 · UTC+2<input type="datetime-local" name="opened_at" value="${serverInput(trade?.opened_at)}"></label>
     <label>平仓时间 · UTC+2<input type="datetime-local" name="closed_at" value="${serverInput(trade?.closed_at)}"></label></div>
+    <fieldset><legend>交易策略（选填，可多选）</legend>
+    ${strategies.length ? strategies.map(s => `<label class="check"><input type="checkbox" name="strategy_ids" value="${html(s.id)}" ${selectedStrategies.has(s.id) ? 'checked' : ''}>${html(s.name)}${strategyActive(s) ? '' : '（已停用）'}</label>`).join('') : '<p class="muted">暂无可选策略</p>'}
+    <p class="muted">不勾选即为未分类；已停用策略仅显示已有的关联。</p></fieldset>
     <details><summary>价格与仓位</summary><div class="fields">
     ${input('open_price','开仓价','any','min="0"')}${input('close_price','平仓价','any','min="0"')}
     ${input('quantity','仓位数量','any','min="0"')}${input('initial_stop_price','初始止损价','any','min="0"')}
@@ -790,13 +812,14 @@ function tradeEditor(trade, recycled = false) {
       const symbol = data.get('symbol_code');
       const payload = {
         account_id: workspace.account.id, cycle_id: cycleId, symbol_code: symbol, direction: data.get('direction'),
-        strategy_id: optional('strategy_id'), final_net_pnl: data.get('final_net_pnl'), initial_risk_amount: optional('initial_risk_amount'),
+        final_net_pnl: data.get('final_net_pnl'), initial_risk_amount: optional('initial_risk_amount'),
         opened_at: opened, closed_at: closed, open_price: optional('open_price'), close_price: optional('close_price'),
         quantity: optional('quantity'), quantity_unit: optional('quantity') ? ({ XAUUSD: '手', BTCUSD: 'BTC', ETHUSD: 'ETH' })[symbol] : null,
         initial_stop_price: optional('initial_stop_price'), review_notes: data.get('review_notes').trim() || null,
       };
-      if (trade) await writeTrade(payload, trade);
-      else storeFor(state.user.id).put({ id: crypto.randomUUID(), queuedAt: new Date().toISOString(), payload });
+      const strategyIds = data.getAll('strategy_ids');
+      if (trade) await writeTradeWithStrategies(payload, trade, strategyIds);
+      else storeFor(state.user.id).put({ id: crypto.randomUUID(), queuedAt: new Date().toISOString(), payload, strategyIds });
     } : null, trade && active ? () => writeTrade({ deleted_at: new Date().toISOString() }, trade) : undefined);
   const tagDetails = dialog.querySelector('#trade-tags');
   if (tagDetails) bindTradeTags(tagDetails, trade, active);
