@@ -23,3 +23,10 @@ CI 完成后应检查 build、Test offline browser flow、Publish verified previ
 
 ## 44.8.11.2 验收更新（2026-12-02 北京时间）
 运行 46704893378 已完成，build、离线浏览器、预览发布和 shell 验证均成功。分支之后仅增加本验收文档。此成功运行仍测试了已被最终产品决策取消的 CSV/XLSX/JSON 导出，不代表最终产品验收通过。现修正为仅 PDF（当前周期、全部周期、自定义日期），保留模拟覆盖验证；新测试待执行。真实 Storage 验收和旧 strategy_id 清理仍待完成。
+
+## 44.8.11.3 依赖及存储检查（2026-12-02 北京时间）
+- 46707605395 查询时仍在运行；npm ci、单元测试、生产构建、PWA 检查通过，浏览器与发布结果未确认。
+- 移除 ExcelJS，按锁文件依赖图保留 80 个可达依赖包（含可选平台包），删除 193 个不可达锁文件包，未升级其他版本。待 npm ci、构建与浏览器回归验证。
+- 真实 tradego2 数据库：trade-reports 为私有桶，RLS 已启用，文件上限 52428800 字节，只接受 application/pdf；authenticated SELECT/INSERT/UPDATE 策略均绑定本人目录。
+- 执行 supabase/tests/report-storage.sql，返回 PASS: private report revision, isolation and fixture rollback。仅验证元数据及权限，测试事务已回滚。真实 PDF 文件通过 Storage API 上传、覆盖、下载仍未执行；无授权测试账号会话，不直接写生产用户文件。
+- 不修改旧版 TradeGo、不修改生产 main、不修改 Supabase 业务数据或结构。
