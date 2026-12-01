@@ -66,19 +66,21 @@ jobs:
       - name: Check GitHub Pages configuration
         uses: actions/configure-pages@v5
         id: pages
-        continue-on-error: true
       - name: Download verified build
-        if: steps.pages.outcome == 'success'
         uses: actions/download-artifact@v4
         with:
           name: tradego2-preview
           path: site
       - name: Package Pages artifact
-        if: steps.pages.outcome == 'success'
         uses: actions/upload-pages-artifact@v4
         with:
           path: site
       - name: Publish verified preview
-        if: steps.pages.outcome == 'success'
         id: publish
         uses: actions/deploy-pages@v4
+      - name: Verify published shell
+        env:
+          PREVIEW_URL: ${{ steps.publish.outputs.page_url }}
+        run: |
+          curl --fail --silent --show-error --retry 6 --retry-delay 5 --retry-all-errors "${PREVIEW_URL%/}/manifest.webmanifest" | grep -q TradeGo
+          curl --fail --silent --show-error --retry 6 --retry-delay 5 --retry-all-errors "${PREVIEW_URL%/}/sw.js" | grep -q tradego2-shell
