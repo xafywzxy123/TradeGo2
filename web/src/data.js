@@ -24,13 +24,15 @@ export async function readWorkspace() {
     .is('deleted_at', null).order('is_default', { ascending: false }).order('created_at').limit(1));
   const account = accounts[0];
   if (!account) throw new Error('账户初始化尚未完成。请重试。');
-  const [cycles, trades, cash] = await Promise.all([
+  const [cycles, trades, cash, strategies, tags] = await Promise.all([
     list('trading_cycles', query => query.eq('account_id', account.id).order('cycle_number', { ascending: false })),
     list('trades', query => query.eq('account_id', account.id)
       .order('closed_at', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).order('id')),
     list('cash_transactions', query => query.eq('account_id', account.id).is('deleted_at', null).order('occurred_at').order('id')),
+    list('strategies', query => query.order('name').order('id')),
+    list('mistake_tags', query => query.order('sort_order').order('name').order('id')),
   ]);
-  return { account, cycles, trades, cash };
+  return { account, cycles, trades, cash, strategies, tags };
 }
 
 async function writeVersioned(table, payload, original, label) {
@@ -47,4 +49,25 @@ export function writeTrade(payload, original) {
 
 export function writeCash(payload, original) {
   return writeVersioned('cash_transactions', payload, original, '这笔资金流水');
+}
+
+export function writeStrategy(payload, original) {
+  return writeVersioned('strategies', payload, original, '这个策略');
+}
+
+export function writeMistakeTag(payload, original) {
+  return writeVersioned('mistake_tags', payload, original, '这个错误标签');
+}
+
+export function readTradeTags(tradeId) {
+  return list('trade_mistake_tags', query => query.eq('trade_id', tradeId).order('tag_id'));
+}
+
+export async function setTradeTag(tradeId, tagId, enabled) {
+  const query = client.from('trade_mistake_tags');
+  if (enabled) {
+    unwrap(await query.insert({ trade_id: tradeId, tag_id: tagId }));
+  } else {
+    unwrap(await query.delete().eq('trade_id', tradeId).eq('tag_id', tagId));
+  }
 }
