@@ -4,7 +4,7 @@ import fontUrl from '@expo-google-fonts/noto-sans-sc/400Regular/NotoSansSC_400Re
 import { client, unwrap } from './data.js';
 import { imageStage, readImages, stages } from './images.js';
 import { money } from './metrics.js';
-import { tradeStatistics } from './analytics.js';
+import { strategyBreakdown, tradeStatistics } from './analytics.js';
 
 async function toJpeg(blob) {
   const url = URL.createObjectURL(blob);
@@ -28,7 +28,7 @@ async function toJpeg(blob) {
   }
 }
 
-export async function makePdf({ label, trades, rows, selectedStages, progress }) {
+export async function makePdf({ label, trades, rows, strategies = [], selectedStages, progress }) {
   const response = await fetch(fontUrl);
   if (!response.ok) throw new Error('无法加载 PDF 中文字体。');
   const pdf = await PDFDocument.create();
@@ -73,6 +73,24 @@ export async function makePdf({ label, trades, rows, selectedStages, progress })
   line('胜率 ' + (stats.winRate == null ? '—' : (100 * stats.winRate).toFixed(1) + '%') +
     ' · 盈利因子 ' + factor + ' · 平均 R ' + (stats.meanR?.toFixed(2) ?? '—'));
   y -= 12;
+  ensure(60);
+  line('策略独立统计',14);
+  line('多策略交易计入各关联策略；整体总计只计一次，各组数据不可相加。',10);
+  const formatFactor = value => value === Infinity ? '∞' : value?.toFixed(2) ?? '—';
+  const groups = strategyBreakdown(trades, strategies);
+  if (!groups.length) line('暂无策略统计。',10);
+  for (const group of groups) {
+    ensure(56);
+    line(group.name + (group.inactive ? '（已停用）' : ''),12);
+    line('交易 ' + group.count + ' 笔 · 净盈亏 ' + money(group.net) +
+      ' · 胜率 ' + (group.winRate == null ? '—' : (100 * group.winRate).toFixed(2) + '%'));
+    line('PF ' + formatFactor(group.profitFactor) + ' · 平均 R ' + (group.meanR?.toFixed(2) ?? '—') +
+      ' · 最大回撤 ' + money(group.drawdown),10);
+    y -= 6;
+  }
+  y -= 12;
+  ensure(60);
+  line('交易明细',14);
   let skipped = 0;
   for (const [index,trade] of trades.entries()) {
     const row = rows[index];
