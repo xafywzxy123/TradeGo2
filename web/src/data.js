@@ -9,11 +9,11 @@ export function unwrap({ data, error }) {
   return data;
 }
 
-export async function list(table, configure) {
+export async function list(table, configure, columns = '*') {
   const limit = 250;
   const rows = [];
   for (let offset = 0; ; offset += limit) {
-    const page = unwrap(await configure(client.from(table).select('*')).range(offset, offset + limit - 1));
+    const page = unwrap(await configure(client.from(table).select(columns)).range(offset, offset + limit - 1));
     rows.push(...page);
     if (page.length < limit) return rows;
   }
@@ -27,12 +27,14 @@ export async function readWorkspace() {
   const [cycles, trades, cash, strategies, tags] = await Promise.all([
     list('trading_cycles', query => query.eq('account_id', account.id).order('cycle_number', { ascending: false })),
     list('trades', query => query.eq('account_id', account.id)
-      .order('closed_at', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).order('id')),
+      .order('closed_at', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).order('id'), '*,trade_strategies(strategy_id)'),
     list('cash_transactions', query => query.eq('account_id', account.id).is('deleted_at', null).order('occurred_at').order('id')),
     list('strategies', query => query.order('name').order('id')),
     list('mistake_tags', query => query.order('sort_order').order('name').order('id')),
   ]);
-  return { account, cycles, trades, cash, strategies, tags };
+  return { account, cycles, trades: trades.map(({ trade_strategies, ...trade }) => ({
+    ...trade, strategy_ids: (trade_strategies ?? []).map(link => link.strategy_id),
+  })), cash, strategies, tags };
 }
 
 async function writeVersioned(table, payload, original, label) {
@@ -45,6 +47,16 @@ async function writeVersioned(table, payload, original, label) {
 
 export function writeTrade(payload, original) {
   return writeVersioned('trades', payload, original, '这笔交易');
+}
+
+// Trade fields and strategy associations are committed in one database transaction.
+export async function writeTradeWithStrategies(payload, original, strategyIds, tradeId = original?.id ?? crypto.randomUUID()) {
+  return unwrap(await client.rpc('save_trade_with_strategies', {
+    p_trade_id: tradeId,
+    p_expected_version: original?.version ?? null,
+    p_payload: payload,
+    p_strategy_ids: strategyIds,
+  }));
 }
 
 export function writeCash(payload, original) {
@@ -75,7 +87,12 @@ export async function setTradeTag(tradeId, tagId, enabled) {
 export async function writeQueuedTrade(userId, entry) {
   const find = () => client.from('trades').select('id').eq('id', entry.id).eq('user_id', userId).maybeSingle();
   if (unwrap(await find())) return;
-  const { error } = await client.from('trades').insert({ ...entry.payload, id: entry.id, user_id: userId });
+  const { error } = Array.isArray(entry.strategyIds)
+    ? await client.rpc('save_trade_with_strategies', {
+      p_trade_id: entry.id, p_expected_version: null, p_payload: entry.payload,
+      p_strategy_ids: entry.strategyIds,
+    })
+    : await client.from('trades').insert({ ...entry.payload, id: entry.id, user_id: userId });
   if (!error) return;
   // Another tab may have inserted this UUID, or the original response may have been lost.
   const existing = await find();
