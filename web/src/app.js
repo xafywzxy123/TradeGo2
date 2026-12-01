@@ -1,4 +1,5 @@
 import './style.css';
+import { dataFile, downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport } from './reports.js';
 import { calendarDays, groupTrades, shiftMonth, tradeDay, tradeStatistics } from './analytics.js';
 import { imageStage, readImages, signImages, stages, uploadImage, validateImage } from './images.js';
 import { client, readTradeTags, readWorkspace, redirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade } from './data.js';
@@ -123,7 +124,7 @@ function render() {
   const flows = cash.filter(c => c.cycle_id === cycle?.id);
   const points = curves(cycle?.initial_capital ?? account.initial_capital, live, flows);
   const metric = summarize(live);
-  const tabs = { overview: '概览', trades: '交易记录', analytics: '交易统计', calendar: '交易日历', funds: '资金管理', library: '策略与标签', recycle: '回收站' };
+  const tabs = { overview: '概览', trades: '交易记录', analytics: '交易统计', calendar: '交易日历', reports: '导出报告', funds: '资金管理', library: '策略与标签', recycle: '回收站' };
   const analysisTrades = (state.allAnalytics ? trades.filter(t => !t.deleted_at) : live).filter(t =>
     (!state.analyticsSymbol || t.symbol_code === state.analyticsSymbol) &&
     (!state.analyticsStrategy || (state.analyticsStrategy === 'none' ? !t.strategy_id : t.strategy_id === state.analyticsStrategy)));
@@ -152,7 +153,8 @@ function render() {
     ${state.page === 'funds' ? renderFunds(cycle, account, flows, points.at(-1).equity) :
     state.page === 'library' ? renderLibrary(strategies, tags) :
     state.page === 'analytics' ? renderAnalytics(analysisTrades, strategies, state.period, state.allAnalytics, state.analyticsSymbol, state.analyticsStrategy) :
-    state.page === 'calendar' ? renderCalendar(live, month, state.day) : `<section class="card"><div class="section-head"><h2>${recycled ? '已删除交易' : state.page === 'overview' ? '最近交易' : '全部交易'}</h2>
+    state.page === 'calendar' ? renderCalendar(live, month, state.day) :
+    state.page === 'reports' ? renderReports(cycle) : `<section class="card"><div class="section-head"><h2>${recycled ? '已删除交易' : state.page === 'overview' ? '最近交易' : '全部交易'}</h2>
       <span class="muted">${recycled ? trades.filter(t => t.deleted_at).length : live.length} 笔</span></div>
       ${renderTable(recycled ? trades.filter(t => t.deleted_at) : state.page === 'overview' ? live.slice(0, 6) : live, recycled)}</section>`}
     </main></div>${cycle?.status === 'active' && !recycled && ['overview', 'trades'].includes(state.page) ? '<button class="primary floating" id="new-trade">＋ 记一笔</button>' : ''}`;
@@ -215,6 +217,7 @@ function render() {
   });
   bind('#archive', () => openEditor('封存周期', `<p>封存「${html(title(cycle))}」后，将结算并锁定本期交易和资金流水。</p>`,
     '确认封存', async () => unwrap(await client.rpc('archive_trading_cycle', { p_cycle_id: cycle.id }))));
+  bindReports(cycle);
   const canvas = root.querySelector('#chart');
   if (canvas) {
     drawChart(canvas, points);
@@ -274,6 +277,96 @@ function renderCalendar(trades, month, chosen) {
     }).join('')}</div></section>
     ${chosen ? `<section class="card"><div class="section-head"><h2>${chosen}</h2><span class="muted">${selected.length} 笔</span></div>
       ${renderTable(selected, false, '当天没有交易')}</section>` : ''}`;
+}
+
+function renderReports(cycle) {
+  return `<section class="card"><div class="section-head"><h2>导出交易</h2></div>
+    <form id="report-form"><div class="fields">
+      <label>范围<select name="scope">
+        ${cycle ? '<option value="cycle">当前周期</option>' : ''}
+        <option value="all">全部周期</option><option value="date">自定义日期</option></select></label>
+      <label>格式<select name="format"><option value="csv">CSV</option><option value="xlsx">XLSX</option>
+        <option value="json">JSON</option><option value="pdf">PDF</option></select></label>
+    </div><div id="report-dates" class="fields" hidden>
+      <label>开始日期 · UTC+2<input name="start" type="date" disabled required></label>
+      <label>结束日期 · UTC+2<input name="end" type="date" disabled required></label>
+    </div>
+    <fieldset id="report-images" hidden><legend>PDF 包含的截图</legend><div class="tag-options">
+      ${Object.entries(stages).map(([id,label]) => `<label class="check"><input type="checkbox" name="stages"
+        value="${id}" ${['entry','exit'].includes(id) ? 'checked' : ''}>${label}</label>`).join('')}
+    </div></fieldset>
+    <p role="status"></p><div class="cycle-actions">
+      <button type="submit" class="primary">生成并下载</button>
+      ${cycle ? '<button type="button" id="latest-report">下载本周期最新 PDF</button>' : ''}</div>
+    </form></section>`;
+}
+
+function bindReports(cycle) {
+  const form = root.querySelector('#report-form');
+  if (!form) return;
+  const scopeField = form.elements.namedItem('scope');
+  const formatField = form.elements.namedItem('format');
+  const workspace = state.workspace;
+  const userId = state.user.id;
+  scopeField.onchange = () => {
+    const dates = form.querySelector('#report-dates');
+    dates.hidden = scopeField.value !== 'date';
+    dates.querySelectorAll('input').forEach(input => { input.disabled = dates.hidden; });
+  };
+  formatField.onchange = () => {
+    form.querySelector('#report-images').hidden = formatField.value !== 'pdf';
+  };
+  form.onsubmit = event => {
+    event.preventDefault();
+    submit(form, async values => {
+      const format = values.get('format');
+      const scope = values.get('scope');
+      const start = values.get('start');
+      const end = values.get('end');
+      if (scope === 'date' && (!start || !end || start > end)) throw new Error('结束日期不能早于开始日期。');
+      const trades = reportTrades(workspace, scope, cycle?.id, start, end);
+      if (!trades.length) throw new Error('该范围没有可导出的交易。');
+      const rows = exportRows(trades, workspace);
+      const filename = 'TradeGo-' + (scope === 'cycle' ? 'cycle-' + cycle.cycle_number : scope === 'date' ? start + '_' + end : 'all');
+      if (format !== 'pdf') {
+        downloadFile(await dataFile(format, rows), filename + '.' + format);
+        notice(form, '已生成 ' + rows.length + ' 笔交易的导出。');
+        return;
+      }
+      notice(form, '正在生成 PDF…');
+      const label = scope === 'cycle' ? title(cycle) : scope === 'date' ? start + ' 至 ' + end : '全部周期';
+      const { makePdf } = await import('./pdf-report.js');
+      const { file, skipped } = await makePdf({ label, trades, rows, selectedStages:values.getAll('stages'),
+        progress: (current,total) => notice(form, '正在处理交易截图 ' + current + '/' + total + '…'),
+      });
+      let saved = false;
+      if (scope === 'cycle' && !skipped) {
+        try {
+          await saveCycleReport(userId, cycle.id, file);
+          saved = true;
+        } catch {
+          notice(form, 'PDF 已生成，但云端保存失败。已下载本地副本。', true);
+        }
+      }
+      downloadFile(file, filename + '.pdf');
+      if (saved) notice(form, '已更新本周期最新 PDF。');
+      else if (skipped) notice(form, 'PDF 已下载。' + skipped + ' 张截图无法读取' +
+        (scope === 'cycle' ? '，云端报告未覆盖。' : '。'), true);
+      else if (scope !== 'cycle') notice(form, 'PDF 已下载。');
+    });
+  };
+  const latest = form.querySelector('#latest-report');
+  if (latest) latest.onclick = async () => {
+    latest.disabled = true;
+    try {
+      downloadFile(await readCycleReport(userId, cycle.id), 'TradeGo-cycle-' + cycle.cycle_number + '.pdf');
+      notice(form, '已下载本周期最新 PDF。');
+    } catch (error) {
+      notice(form, '无法下载本周期 PDF。请先生成报告，或刷新后重试。', true);
+    } finally {
+      latest.disabled = false;
+    }
+  };
 }
 
 function renderLibrary(strategies, tags) {
