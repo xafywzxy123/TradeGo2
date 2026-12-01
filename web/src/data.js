@@ -9,7 +9,7 @@ export function unwrap({ data, error }) {
   return data;
 }
 
-async function list(table, configure) {
+export async function list(table, configure) {
   const limit = 250;
   const rows = [];
   for (let offset = 0; ; offset += limit) {
