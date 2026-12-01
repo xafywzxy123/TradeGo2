@@ -1,9 +1,10 @@
 import './style.css';
+import { offlineStore, syncQueuedTrades } from './offline.js';
 import { bindPwaControls, pwaControls } from './install.js';
 import { dataFile, downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport } from './reports.js';
 import { calendarDays, groupTrades, shiftMonth, tradeDay, tradeStatistics } from './analytics.js';
 import { imageStage, readImages, signImages, stages, uploadImage, validateImage } from './images.js';
-import { client, readTradeTags, readWorkspace, redirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade } from './data.js';
+import { client, readTradeTags, readWorkspace, redirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade, writeQueuedTrade } from './data.js';
 import { cashDelta, curves, money, serverInput, serverTime, summarize } from './metrics.js';
 
 const root = document.querySelector('#app');
@@ -13,6 +14,9 @@ const cashTypes = { deposit: '存入', withdrawal: '取出', adjustment: '调整
 const state = { user: null, workspace: null, cycle: null, page: 'overview', authMode: 'login', period: 'day', allAnalytics: false, analyticsSymbol: '', analyticsStrategy: '', month: null, day: null };
 let loadVersion = 0;
 let chartObserver;
+let pendingSync;
+let syncErrors = new Map();
+let offlineMode = false;
 const html = value => String(value ?? '').replace(/[&<>"']/g, char => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[char]));
@@ -86,15 +90,77 @@ function renderAuth() {
   });
 }
 
+function storeFor(userId) {
+  return offlineStore(localStorage, userId);
+}
+
+function syncFor(userId) {
+  if (pendingSync?.userId === userId) return pendingSync.promise;
+  const task = { userId };
+  task.promise = syncQueuedTrades(storeFor(userId), entry => {
+    if (state.user?.id !== userId) throw new Error('请重新登录原账号后同步。');
+    return writeQueuedTrade(userId, entry);
+  }).finally(() => {
+    if (pendingSync === task) pendingSync = null;
+  });
+  pendingSync = task;
+  return task.promise;
+}
+
 async function refresh() {
   const version = ++loadVersion;
-  const workspace = await readWorkspace();
-  if (version !== loadVersion || !state.user) return;
+  const userId = state.user?.id;
+  if (!userId) return;
+  const store = storeFor(userId);
+  if (navigator.onLine) {
+    const failures = await syncFor(userId);
+    if (version !== loadVersion || state.user?.id !== userId) return;
+    syncErrors = failures;
+  }
+  let workspace;
+  let localOnly = false;
+  try {
+    if (!navigator.onLine) throw new Error('当前离线。');
+    workspace = await readWorkspace();
+  } catch (error) {
+    if (version !== loadVersion || state.user?.id !== userId) return;
+    const snapshot = store.snapshot();
+    if (!snapshot) throw error;
+    workspace = { ...snapshot, trades: [], cash: [], tags: [] };
+    localOnly = true;
+  }
+  if (version !== loadVersion || state.user?.id !== userId) return;
+  offlineMode = localOnly;
   state.workspace = workspace;
+  if (!localOnly) {
+    try { store.saveSnapshot(workspace); } catch { /* Online use remains available if local storage is full. */ }
+  }
   if (!workspace.cycles.some(c => c.id === state.cycle)) {
     state.cycle = (workspace.cycles.find(c => c.status === 'active') ?? workspace.cycles[0])?.id ?? null;
   }
   render();
+}
+
+function renderPending(entries) {
+  if (!entries.length) return '';
+  return `<section class="card"><div class="section-head"><h2>待同步交易</h2>
+    <button id="retry-sync" ${navigator.onLine ? '' : 'disabled'}>重试同步</button></div>
+    <ul class="catalog">${entries.map(entry => `<li><div><strong>${html(entry.payload.symbol_code)} · ${money(entry.payload.final_net_pnl)}</strong>
+      <p class="muted">${html(syncErrors.get(entry.id) || dateText(entry.queuedAt) + ' · 待同步')}</p></div></li>`).join('')}</ul></section>`;
+}
+
+function renderOffline(workspace, entries) {
+  chartObserver?.disconnect();
+  const cycle = workspace.cycles.find(item => item.status === 'active');
+  root.innerHTML = `<header class="top"><div class="top-inner">${brand}</div></header>
+    <main class="shell"><div></div><div><div class="heading"><h1>离线交易录入</h1></div>
+    <p role="status">无法读取云端数据。待同步交易保存在这台设备。</p>
+    ${cycle ? `<section class="card"><p>${html(title(cycle))}</p><button class="primary" id="offline-trade">＋ 记一笔</button></section>`
+      : '<section class="card"><p>请联网新建交易周期后再进行离线录入。</p></section>'}
+    ${renderPending(entries)}${navigator.onLine && !entries.length ? '<button id="retry-sync">重新连接</button>' : ''}</div></main>`;
+  const add = root.querySelector('#offline-trade');
+  if (add) add.onclick = () => { state.cycle = cycle.id; tradeEditor(); };
+  root.querySelector('#retry-sync')?.addEventListener('click', () => refresh().catch(workspaceError));
 }
 
 function workspaceError(error) {
@@ -119,6 +185,8 @@ function renderTable(trades, recycled, emptyText = '这个周期还没有交易'
 
 function render() {
   chartObserver?.disconnect();
+  const entries = storeFor(state.user.id).list();
+  if (offlineMode) { renderOffline(state.workspace, entries); return; }
   const { account, cycles, trades, cash, strategies, tags } = state.workspace;
   const cycle = cycles.find(c => c.id === state.cycle);
   const active = cycles.find(c => c.status === 'active');
@@ -145,6 +213,7 @@ function render() {
       ${!active ? '<button id="new-cycle" class="primary">新建周期</button>' : ''}
       ${cycle?.status === 'active' ? '<button id="archive">封存</button>' : ''}
     </div></div><p role="status"></p>
+    ${renderPending(entries)}
     ${state.page === 'overview' ? `<div class="metrics">
       ${[['初始资金',money(cycle?.initial_capital ?? account.initial_capital)],['当前权益',money(cycle?.ending_capital ?? points.at(-1).equity)],
         ['净盈亏',money(metric.net)],['胜率',metric.winRate == null ? '—' : (100 * metric.winRate).toFixed(1) + '%'],
@@ -201,10 +270,13 @@ function render() {
     root.querySelector('[data-day="' + state.day + '"]')?.focus();
   });
   bind('#signout', async () => {
+    const userId = state.user.id;
     const { error } = await client.auth.signOut();
+    if (!error) storeFor(userId).clearSnapshot();
     if (error) workspaceError(error);
   });
   bind('#refresh', () => refresh().catch(workspaceError));
+  bind('#retry-sync', () => refresh().catch(workspaceError));
   bind('#new-trade', () => tradeEditor());
   bind('#new-cycle', () => cycleEditor(cycles[0], account));
   bind('#new-cash', () => cashEditor(cycle));
@@ -716,13 +788,15 @@ function tradeEditor(trade, recycled = false) {
       const closed = time('closed_at');
       if (opened && closed && Date.parse(closed) < Date.parse(opened)) throw new Error('平仓时间不能早于开仓时间。');
       const symbol = data.get('symbol_code');
-      await writeTrade({
+      const payload = {
         account_id: workspace.account.id, cycle_id: cycleId, symbol_code: symbol, direction: data.get('direction'),
         strategy_id: optional('strategy_id'), final_net_pnl: data.get('final_net_pnl'), initial_risk_amount: optional('initial_risk_amount'),
         opened_at: opened, closed_at: closed, open_price: optional('open_price'), close_price: optional('close_price'),
         quantity: optional('quantity'), quantity_unit: optional('quantity') ? ({ XAUUSD: '手', BTCUSD: 'BTC', ETHUSD: 'ETH' })[symbol] : null,
         initial_stop_price: optional('initial_stop_price'), review_notes: data.get('review_notes').trim() || null,
-      }, trade);
+      };
+      if (trade) await writeTrade(payload, trade);
+      else storeFor(state.user.id).put({ id: crypto.randomUUID(), queuedAt: new Date().toISOString(), payload });
     } : null, trade && active ? () => writeTrade({ deleted_at: new Date().toISOString() }, trade) : undefined);
   const tagDetails = dialog.querySelector('#trade-tags');
   if (tagDetails) bindTradeTags(tagDetails, trade, active);
@@ -736,6 +810,8 @@ client.auth.onAuthStateChange((event, session) => {
   const changed = state.user?.id !== next?.id;
   state.user = next;
   if (changed) {
+    offlineMode = false;
+    syncErrors = new Map();
     ++loadVersion;
     chartObserver?.disconnect();
     state.workspace = null;
@@ -755,4 +831,13 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && state.user && state.workspace && !dialog.open && state.authMode !== 'recovery') {
     refresh().catch(workspaceError);
   }
+});
+
+for (const event of ['online', 'offline']) {
+  window.addEventListener(event, () => {
+    if (state.user && state.authMode !== 'recovery' && !dialog.open) refresh().catch(workspaceError);
+  });
+}
+dialog.addEventListener('close', () => {
+  if (state.user && navigator.onLine && offlineMode) refresh().catch(workspaceError);
 });
