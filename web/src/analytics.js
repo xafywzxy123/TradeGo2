@@ -1,0 +1,75 @@
+import { serverInput, summarize } from './metrics.js';
+
+const dayMs = 86400000;
+const dayKey = value => new Date(value).toISOString().slice(0, 10);
+
+export function tradeDay(trade) {
+  return trade.closed_at ? serverInput(trade.closed_at).slice(0, 10) : '';
+}
+
+export function periodKey(day, period) {
+  if (period === 'year') return day.slice(0, 4);
+  if (period === 'month') return day.slice(0, 7);
+  if (period === 'week') {
+    const date = new Date(day + 'T00:00:00Z');
+    return dayKey(+date - ((date.getUTCDay() + 6) % 7) * dayMs);
+  }
+  return day;
+}
+
+export function groupTrades(trades, period) {
+  const groups = new Map();
+  for (const trade of trades) {
+    const day = tradeDay(trade);
+    if (!day) continue;
+    const key = periodKey(day, period);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(trade);
+  }
+  return [...groups].sort(([a], [b]) => a.localeCompare(b)).map(([key, rows]) => ({
+    key, count: rows.length, ...summarize(rows),
+  }));
+}
+
+export function tradeStatistics(trades) {
+  const results = summarize(trades);
+  const ordered = [...trades].sort((a, b) =>
+    Date.parse(a.closed_at ?? a.created_at) - Date.parse(b.closed_at ?? b.created_at) ||
+    Date.parse(a.created_at) - Date.parse(b.created_at) || (a.id ?? '').localeCompare(b.id ?? ''));
+  let net = 0;
+  let peak = 0;
+  let drawdown = 0;
+  let profit = 0;
+  let loss = 0;
+  for (const trade of ordered) {
+    const pnl = Math.round(Number(trade.final_net_pnl) * 100);
+    net += pnl;
+    peak = Math.max(peak, net);
+    drawdown = Math.max(drawdown, peak - net);
+    profit += Math.max(pnl, 0);
+    loss += Math.max(-pnl, 0);
+  }
+  return {
+    ...results,
+    breakeven: trades.length - results.wins - results.losses,
+    averageWin: results.wins ? profit / (100 * results.wins) : null,
+    averageLoss: results.losses ? loss / (100 * results.losses) : null,
+    expectancy: trades.length ? results.net / trades.length : null,
+    drawdown: drawdown / 100,
+  };
+}
+
+export function shiftMonth(month, offset) {
+  const date = new Date(month + '-01T00:00:00Z');
+  date.setUTCMonth(date.getUTCMonth() + offset);
+  return date.toISOString().slice(0, 7);
+}
+
+export function calendarDays(month) {
+  const first = new Date(month + '-01T00:00:00Z');
+  const count = Math.round((Date.parse(shiftMonth(month, 1) + '-01T00:00:00Z') - +first) / dayMs);
+  return {
+    padding: (first.getUTCDay() + 6) % 7,
+    days: Array.from({ length: count }, (_, i) => dayKey(+first + i * dayMs)),
+  };
+}
