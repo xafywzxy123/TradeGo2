@@ -1,0 +1,14 @@
+{
+  "name": "tradego2",
+  "version": "1.0.0",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build --base=./"
+  },
+  "type": "module",
+  "dependencies": {
+    "@supabase/supabase-js": "2.120.0",
+    "vite": "7.3.1"
+  },
+  "private": true
+}
