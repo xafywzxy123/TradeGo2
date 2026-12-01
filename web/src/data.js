@@ -20,7 +20,7 @@ async function list(table, configure) {
 }
 
 export async function readWorkspace() {
-  const accounts = unwrap(await client.from('accounts').select('id,name,initial_capital')
+  const accounts = unwrap(await client.from('accounts').select('id,name,initial_capital,version')
     .is('deleted_at', null).order('is_default', { ascending: false }).order('created_at').limit(1));
   const account = accounts[0];
   if (!account) throw new Error('账户初始化尚未完成。请重试。');
@@ -33,10 +33,18 @@ export async function readWorkspace() {
   return { account, cycles, trades, cash };
 }
 
-export async function writeTrade(payload, original) {
-  if (!original) return unwrap(await client.from('trades').insert(payload).select('id').single());
-  const updated = unwrap(await client.from('trades').update(payload)
+async function writeVersioned(table, payload, original, label) {
+  if (!original) return unwrap(await client.from(table).insert(payload).select('id').single());
+  const updated = unwrap(await client.from(table).update(payload)
     .eq('id', original.id).eq('version', original.version).select('id').maybeSingle());
-  if (!updated) throw new Error('这笔交易已在其他设备更新。请关闭窗口并刷新后重试。');
+  if (!updated) throw new Error(label + '已在其他设备更新。请关闭窗口并刷新后重试。');
   return updated;
+}
+
+export function writeTrade(payload, original) {
+  return writeVersioned('trades', payload, original, '这笔交易');
+}
+
+export function writeCash(payload, original) {
+  return writeVersioned('cash_transactions', payload, original, '这笔资金流水');
 }
