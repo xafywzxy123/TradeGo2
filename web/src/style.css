@@ -88,3 +88,18 @@ summary{cursor:pointer;margin:8px 0;color:var(--muted)}
 .image-grid figcaption{padding:6px 8px;font-size:12px;overflow-wrap:anywhere}
 .image-grid figcaption span{display:block;color:var(--mint)}
 .image-controls{display:flex;gap:7px;align-items:center;flex-wrap:wrap;font-size:13px;color:var(--muted)}
+.filters{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px}
+.filters label{margin:0}
+.bar-chart{display:grid;gap:8px}
+.bar-row{display:grid;grid-template-columns:82px minmax(24px,1fr) minmax(58px,auto) auto;align-items:center;gap:8px;font-size:12px;font-variant-numeric:tabular-nums}
+.bar-row small,.weekday{color:var(--muted)}
+.bar-track{background:#202b3b;border-radius:4px;height:9px;overflow:hidden}
+.bar-track span{display:block;background:var(--mint);height:100%;border-radius:inherit}
+.bar-track .loss-bar{background:#ff919c}
+.calendar-grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin-top:12px}
+.weekday{text-align:center;font-size:12px;padding:4px 0}
+.calendar-day{min-height:56px;min-width:0;display:flex;flex-direction:column;align-items:center;gap:3px;padding:5px 0;font-variant-numeric:tabular-nums}
+.calendar-day small{font-size:clamp(8px,1.6vw,12px);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.gain-day{background:#19342f;color:var(--mint)}
+.loss-day{background:#35232d;color:#ff919c}
+.calendar-day[aria-pressed=true]{border-color:var(--mint)}
