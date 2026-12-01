@@ -23,12 +23,14 @@ export function summarize(trades) {
   };
 }
 
+export const cashDelta = flow => Number(flow.amount) * (flow.type === 'withdrawal' ? -1 : 1);
+
 export function curves(initial, trades, cash) {
   const tradeEvents = trades.map(t => ({
     at: t.closed_at ?? t.created_at, pnl: cents(t.final_net_pnl), flow: 0,
   }));
   const cashEvents = cash.map(c => ({
-    at: c.occurred_at, pnl: 0, flow: cents(c.amount) * (c.type === 'withdrawal' ? -1 : 1),
+    at: c.occurred_at, pnl: 0, flow: cents(cashDelta(c)),
   }));
   const events = [...tradeEvents, ...cashEvents].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   let trading = cents(initial);
