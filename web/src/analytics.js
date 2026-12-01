@@ -61,7 +61,7 @@ export function tradeStatistics(trades) {
 
 
 export function strategyIdsOf(trade) {
-  const ids = Array.isArray(trade?.strategy_ids) ? trade.strategy_ids : trade?.strategy_id ? [trade.strategy_id] : [];
+  const ids = Array.isArray(trade?.strategy_ids) ? trade.strategy_ids : [];
   return [...new Set(ids.filter(id => typeof id === 'string' && id))];
 }
 
