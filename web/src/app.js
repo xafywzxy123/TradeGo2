@@ -1,4 +1,5 @@
 import './style.css';
+import { calendarDays, groupTrades, shiftMonth, tradeDay, tradeStatistics } from './analytics.js';
 import { imageStage, readImages, signImages, stages, uploadImage, validateImage } from './images.js';
 import { client, readTradeTags, readWorkspace, redirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade } from './data.js';
 import { cashDelta, curves, money, serverInput, serverTime, summarize } from './metrics.js';
@@ -7,7 +8,7 @@ const root = document.querySelector('#app');
 const dialog = document.querySelector('#editor');
 const symbols = ['XAUUSD', 'BTCUSD', 'ETHUSD'];
 const cashTypes = { deposit: '存入', withdrawal: '取出', adjustment: '调整' };
-const state = { user: null, workspace: null, cycle: null, page: 'overview', authMode: 'login' };
+const state = { user: null, workspace: null, cycle: null, page: 'overview', authMode: 'login', period: 'day', allAnalytics: false, analyticsSymbol: '', analyticsStrategy: '', month: null, day: null };
 let loadVersion = 0;
 let chartObserver;
 const html = value => String(value ?? '').replace(/[&<>"']/g, char => ({
@@ -102,8 +103,8 @@ function workspaceError(error) {
   root.querySelector('button').onclick = () => refresh().catch(workspaceError);
 }
 
-function renderTable(trades, recycled) {
-  if (!trades.length) return `<div class="empty">${recycled ? '回收站为空' : '这个周期还没有交易'}</div>`;
+function renderTable(trades, recycled, emptyText = '这个周期还没有交易') {
+  if (!trades.length) return `<div class="empty">${recycled ? '回收站为空' : emptyText}</div>`;
   return `<div class="table-wrap"><table><thead><tr><th>品种</th><th>方向</th><th>平仓时间 · UTC+2</th>
     <th>净盈亏</th><th>R 值</th><th>操作</th></tr></thead><tbody>${trades.map(t => `<tr>
     <td><strong>${html(t.symbol_code)}</strong></td><td>${t.direction === 'long' ? '做多' : '做空'}</td>
@@ -122,7 +123,13 @@ function render() {
   const flows = cash.filter(c => c.cycle_id === cycle?.id);
   const points = curves(cycle?.initial_capital ?? account.initial_capital, live, flows);
   const metric = summarize(live);
-  const tabs = { overview: '概览', trades: '交易记录', funds: '资金管理', library: '策略与标签', recycle: '回收站' };
+  const tabs = { overview: '概览', trades: '交易记录', analytics: '交易统计', calendar: '交易日历', funds: '资金管理', library: '策略与标签', recycle: '回收站' };
+  const analysisTrades = (state.allAnalytics ? trades.filter(t => !t.deleted_at) : live).filter(t =>
+    (!state.analyticsSymbol || t.symbol_code === state.analyticsSymbol) &&
+    (!state.analyticsStrategy || (state.analyticsStrategy === 'none' ? !t.strategy_id : t.strategy_id === state.analyticsStrategy)));
+  const currentMonth = serverInput(new Date().toISOString()).slice(0, 7);
+  const latestTrade = live.find(t => t.closed_at);
+  const month = state.month ?? (latestTrade ? tradeDay(latestTrade).slice(0, 7) : currentMonth);
   root.innerHTML = `<header class="top"><div class="top-inner">${brand}<div class="top-actions">
     <button id="refresh">刷新</button><button id="signout">退出</button></div></div></header>
     <div class="shell"><nav aria-label="页面">${Object.entries(tabs).map(([id, label]) =>
@@ -143,7 +150,9 @@ function render() {
       <section class="card chart"><div class="section-head"><h2>资金曲线</h2><div class="legend"><span>交易盈亏</span><span>含资金流水</span></div></div>
       ${points.length < 2 ? '<div class="empty">录入交易或资金流水后显示曲线</div>' : '<canvas id="chart" role="img" aria-label="资金曲线图"></canvas>'}</section>` : ''}
     ${state.page === 'funds' ? renderFunds(cycle, account, flows, points.at(-1).equity) :
-    state.page === 'library' ? renderLibrary(strategies, tags) : `<section class="card"><div class="section-head"><h2>${recycled ? '已删除交易' : state.page === 'overview' ? '最近交易' : '全部交易'}</h2>
+    state.page === 'library' ? renderLibrary(strategies, tags) :
+    state.page === 'analytics' ? renderAnalytics(analysisTrades, strategies, state.period, state.allAnalytics, state.analyticsSymbol, state.analyticsStrategy) :
+    state.page === 'calendar' ? renderCalendar(live, month, state.day) : `<section class="card"><div class="section-head"><h2>${recycled ? '已删除交易' : state.page === 'overview' ? '最近交易' : '全部交易'}</h2>
       <span class="muted">${recycled ? trades.filter(t => t.deleted_at).length : live.length} 笔</span></div>
       ${renderTable(recycled ? trades.filter(t => t.deleted_at) : state.page === 'overview' ? live.slice(0, 6) : live, recycled)}</section>`}
     </main></div>${cycle?.status === 'active' && !recycled && ['overview', 'trades'].includes(state.page) ? '<button class="primary floating" id="new-trade">＋ 记一笔</button>' : ''}`;
@@ -159,7 +168,33 @@ function render() {
     tradeEditor(trades.find(trade => trade.id === button.dataset.trade), recycled);
   });
   const select = root.querySelector('#cycle');
-  if (select) select.onchange = () => { state.cycle = select.value; render(); };
+  if (select) select.onchange = () => {
+    state.cycle = select.value;
+    state.month = state.day = null;
+    render();
+  };
+  for (const [selector, key, parse] of [
+    ['#analysis-scope','allAnalytics',value => value === 'all'],
+    ['#analysis-period','period',value => value],
+    ['#analysis-symbol','analyticsSymbol',value => value],
+    ['#analysis-strategy','analyticsStrategy',value => value],
+  ]) {
+    const input = root.querySelector(selector);
+    if (input) input.onchange = () => { state[key] = parse(input.value); render(); };
+  }
+  function changeMonth(value) {
+    state.month = value;
+    state.day = null;
+    render();
+  }
+  bind('#month-prev', () => changeMonth(shiftMonth(month, -1)));
+  bind('#month-next', () => changeMonth(shiftMonth(month, 1)));
+  bind('#month-current', () => changeMonth(currentMonth));
+  root.querySelectorAll('[data-day]').forEach(button => button.onclick = () => {
+    state.day = button.dataset.day;
+    render();
+    root.querySelector('[data-day="' + state.day + '"]')?.focus();
+  });
   bind('#signout', async () => {
     const { error } = await client.auth.signOut();
     if (error) workspaceError(error);
@@ -189,6 +224,57 @@ function render() {
 }
 
 
+
+function renderAnalytics(trades, strategies, period, all, symbol, strategy) {
+  const summary = tradeStatistics(trades);
+  const groups = groupTrades(trades, period).slice(-30);
+  const max = groups.reduce((value, group) => Math.max(value, Math.abs(group.net)), 0);
+  const missing = trades.filter(t => !t.closed_at).length;
+  const optionalMoney = value => value == null ? '—' : money(value);
+  const rate = value => value == null ? '—' : (100 * value).toFixed(1) + '%';
+  return `<section class="card filters">
+    <label>统计范围<select id="analysis-scope"><option value="cycle">当前周期</option><option value="all" ${all ? 'selected' : ''}>全部周期</option></select></label>
+    <label>品种<select id="analysis-symbol"><option value="">全部品种</option>
+      ${symbols.map(code => `<option ${code === symbol ? 'selected' : ''}>${code}</option>`).join('')}</select></label>
+    <label>策略<select id="analysis-strategy"><option value="">全部策略</option><option value="none" ${strategy === 'none' ? 'selected' : ''}>未选择策略</option>
+      ${strategies.map(s => `<option value="${html(s.id)}" ${s.id === strategy ? 'selected' : ''}>${html(s.name)}${s.deleted_at ? '（已归档）' : ''}</option>`).join('')}</select></label></section>
+    <div class="metrics">${[
+      ['总交易',trades.length], ['净盈亏',money(summary.net)], ['胜率',rate(summary.winRate)],
+      ['盈利因子',summary.profitFactor == null ? '—' : summary.profitFactor === Infinity ? '∞' : summary.profitFactor.toFixed(2)],
+      ['平均 R',summary.meanR == null ? '—' : summary.meanR.toFixed(2)], ['均盈',optionalMoney(summary.averageWin)],
+      ['均亏',optionalMoney(summary.averageLoss)], ['单笔期望',optionalMoney(summary.expectancy)],
+      ['最大回撤',trades.length ? money(summary.drawdown) : '—'],
+    ].map(([label,value]) => `<section class="card metric"><span>${label}</span><strong>${value}</strong></section>`).join('')}</div>
+    <section class="card"><div class="section-head"><h2>分组净盈亏</h2>
+      <select id="analysis-period" aria-label="统计分组">${Object.entries({day:'按日',week:'按周',month:'按月',year:'按年'})
+        .map(([id,label]) => `<option value="${id}" ${id === period ? 'selected' : ''}>${label}</option>`).join('')}</select></div>
+      <p class="muted">${summary.wins} 盈 · ${summary.losses} 亏 · ${summary.breakeven} 保本${missing ? ' · ' + missing + ' 笔无平仓时间，仅计入汇总' : ''}</p>
+      ${groups.length ? `<div class="bar-chart" aria-label="最近最多 30 组净盈亏">${groups.map(group =>
+        `<div class="bar-row"><time>${group.key}</time><div class="bar-track" aria-hidden="true">
+        <span class="${group.net < 0 ? 'loss-bar' : ''}" style="width:${max ? Math.abs(group.net) / max * 100 : 0}%"></span></div>
+        <span class="${group.net < 0 ? 'negative' : group.net > 0 ? 'positive' : ''}">${money(group.net)}</span><small>${group.count} 笔</small></div>`).join('')}</div>`
+        : '<div class="empty">没有可分组的交易</div>'}</section>`;
+}
+
+function renderCalendar(trades, month, chosen) {
+  const days = calendarDays(month);
+  const daily = new Map(groupTrades(trades, 'day').map(group => [group.key, group]));
+  const selected = chosen ? trades.filter(trade => tradeDay(trade) === chosen) : [];
+  return `<section class="card"><div class="section-head"><h2>${month.replace('-', ' 年 ')} 月</h2>
+    <div class="cycle-actions"><button id="month-prev" aria-label="上个月">‹</button><button id="month-current">本月</button>
+    <button id="month-next" aria-label="下个月">›</button></div></div>
+    <div class="calendar-grid">${['一','二','三','四','五','六','日'].map(d => `<span class="weekday">${d}</span>`).join('')}
+    ${'<span></span>'.repeat(days.padding)}
+    ${days.days.map(day => {
+      const group = daily.get(day);
+      const tone = group?.net > 0 ? 'gain-day' : group?.net < 0 ? 'loss-day' : '';
+      return `<button class="calendar-day ${tone}" data-day="${day}" aria-pressed="${chosen === day}"
+        aria-label="${day}${group ? ' · ' + group.count + ' 笔 · ' + money(group.net) : ' · 无交易'}">
+        <span>${Number(day.slice(-2))}</span>${group ? `<small>${money(group.net)}</small>` : ''}</button>`;
+    }).join('')}</div></section>
+    ${chosen ? `<section class="card"><div class="section-head"><h2>${chosen}</h2><span class="muted">${selected.length} 笔</span></div>
+      ${renderTable(selected, false, '当天没有交易')}</section>` : ''}`;
+}
 
 function renderLibrary(strategies, tags) {
   const activeStrategies = strategies.filter(s => !s.deleted_at);
@@ -554,6 +640,9 @@ client.auth.onAuthStateChange((event, session) => {
     state.workspace = null;
     state.cycle = null;
     state.page = 'overview';
+    state.month = state.day = null;
+    state.analyticsSymbol = state.analyticsStrategy = '';
+    state.allAnalytics = false;
     if (dialog.open) dialog.close();
   }
   if (event === 'PASSWORD_RECOVERY') state.authMode = 'recovery';
