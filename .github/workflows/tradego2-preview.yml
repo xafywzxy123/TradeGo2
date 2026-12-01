@@ -6,6 +6,10 @@ on:
     paths: ['web/**', '.github/workflows/tradego2-preview.yml']
   workflow_dispatch:
 
+concurrency:
+  group: tradego2-preview-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
