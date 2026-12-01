@@ -30,9 +30,55 @@ jobs:
       - run: node --test tests/offline.test.mjs
       - run: npm run build
       - run: node scripts/check-pwa.mjs
+      - name: Install browser test runner
+        run: |
+          npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.57.0
+          npx playwright install --with-deps chromium
+      - name: Test offline browser flow
+        run: |
+          node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4173 --strictPort &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for attempt in {1..10}; do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          node tests/offline-browser.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: tradego2-preview
           path: web/dist/
           if-no-files-found: error
           retention-days: 7
+
+  deploy:
+    needs: build
+    if: github.ref == 'refs/heads/dev/tradego2'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.publish.outputs.page_url }}
+    steps:
+      - name: Check GitHub Pages configuration
+        uses: actions/configure-pages@v5
+        id: pages
+        continue-on-error: true
+      - name: Download verified build
+        if: steps.pages.outcome == 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: tradego2-preview
+          path: site
+      - name: Package Pages artifact
+        if: steps.pages.outcome == 'success'
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+      - name: Publish verified preview
+        if: steps.pages.outcome == 'success'
+        id: publish
+        uses: actions/deploy-pages@v4
