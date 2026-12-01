@@ -1,0 +1,324 @@
+import './style.css';
+import { client, readWorkspace, redirectTo, unwrap, writeTrade } from './data.js';
+import { curves, money, serverInput, serverTime, summarize } from './metrics.js';
+
+const root = document.querySelector('#app');
+const dialog = document.querySelector('#editor');
+const symbols = ['XAUUSD', 'BTCUSD', 'ETHUSD'];
+const state = { user: null, workspace: null, cycle: null, page: 'overview', authMode: 'login' };
+let loadVersion = 0;
+let chartObserver;
+const html = value => String(value ?? '').replace(/[&<>"']/g, char => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+}[char]));
+const dateText = value => value ? serverInput(value).replace('T', ' ') : '—';
+const title = cycle => cycle.name || '周期 ' + cycle.cycle_number;
+const brand = '<div class="brand"><span class="mark" aria-hidden="true">↗</span> TradeGo <span class="version">2.0</span></div>';
+
+function notice(target, value, error = false) {
+  const area = target.querySelector('[role="status"]');
+  area.textContent = value;
+  area.classList.toggle('error', error);
+}
+
+async function submit(form, action) {
+  const button = form.querySelector('[type="submit"]');
+  button.disabled = true;
+  notice(form, '');
+  try {
+    await action(new FormData(form));
+  } catch (error) {
+    notice(form, error.message || '操作失败，请重试。', true);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function renderAuth() {
+  const mode = state.authMode;
+  const captions = { login: '登录', signup: '注册', reset: '发送重置邮件', recovery: '更新密码' };
+  root.innerHTML = `<main class="auth"><section class="auth-card">${brand}
+    <h1>${captions[mode]}</h1>
+    <form id="auth-form">
+      ${mode === 'recovery' ? '' : '<label>邮箱<input name="email" type="email" autocomplete="email" required></label>'}
+      ${mode === 'reset' ? '' : `<label>${mode === 'recovery' ? '新密码' : '密码'}<input name="password" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" ${mode === 'login' ? '' : 'minlength="6"'} required></label>`}
+      <button class="primary" type="submit">${captions[mode]}</button>
+      <p role="status"></p>
+    </form>
+    <div class="auth-actions">${mode === 'login'
+      ? '<button data-auth="signup">创建账号</button><button data-auth="reset">忘记密码</button>'
+      : '<button data-auth="login">返回登录</button>'}</div>
+  </section></main>`;
+  root.querySelector('#auth-form').onsubmit = event => {
+    event.preventDefault();
+    submit(event.currentTarget, async form => {
+      const credentials = { email: form.get('email')?.trim(), password: form.get('password') };
+      const target = event.target;
+      if (mode === 'login') unwrap(await client.auth.signInWithPassword(credentials));
+      if (mode === 'signup') {
+        const result = unwrap(await client.auth.signUp({ ...credentials, options: { emailRedirectTo: redirectTo } }));
+        if (!result.session) notice(target, '请查看邮箱中的验证邮件。');
+      }
+      if (mode === 'reset') {
+        unwrap(await client.auth.resetPasswordForEmail(credentials.email, { redirectTo }));
+        notice(target, '如果该邮箱可用，你将收到重置链接。');
+      }
+      if (mode === 'recovery') {
+        unwrap(await client.auth.updateUser({ password: credentials.password }));
+        state.authMode = 'login';
+        await refresh();
+      }
+    });
+  };
+  root.querySelectorAll('[data-auth]').forEach(button => {
+    button.onclick = async () => {
+      if (mode === 'recovery') await client.auth.signOut();
+      state.authMode = button.dataset.auth;
+      renderAuth();
+    };
+  });
+}
+
+async function refresh() {
+  const version = ++loadVersion;
+  const workspace = await readWorkspace();
+  if (version !== loadVersion || !state.user) return;
+  state.workspace = workspace;
+  if (!workspace.cycles.some(c => c.id === state.cycle)) {
+    state.cycle = (workspace.cycles.find(c => c.status === 'active') ?? workspace.cycles[0])?.id ?? null;
+  }
+  render();
+}
+
+function workspaceError(error) {
+  if (state.workspace) {
+    notice(root, error.message || '同步失败，请重试。', true);
+    return;
+  }
+  root.innerHTML = `<main class="auth"><section class="auth-card">${brand}<h1>无法加载交易记录</h1>
+    <p class="error">${html(error.message)}</p><button class="primary">重试</button></section></main>`;
+  root.querySelector('button').onclick = () => refresh().catch(workspaceError);
+}
+
+function renderTable(trades, recycled) {
+  if (!trades.length) return `<div class="empty">${recycled ? '回收站为空' : '这个周期还没有交易'}</div>`;
+  return `<div class="table-wrap"><table><thead><tr><th>品种</th><th>方向</th><th>平仓时间 · UTC+2</th>
+    <th>净盈亏</th><th>R 值</th><th>操作</th></tr></thead><tbody>${trades.map(t => `<tr>
+    <td><strong>${html(t.symbol_code)}</strong></td><td>${t.direction === 'long' ? '做多' : '做空'}</td>
+    <td>${dateText(t.closed_at)}</td><td class="${Number(t.final_net_pnl) < 0 ? 'negative' : Number(t.final_net_pnl) > 0 ? 'positive' : ''}">${money(t.final_net_pnl)}</td>
+    <td>${t.r_multiple == null ? '—' : Number(t.r_multiple).toFixed(2)}</td>
+    <td><button class="row-action" data-trade="${html(t.id)}">${recycled ? '恢复' : '查看'}</button></td></tr>`).join('')}</tbody></table></div>`;
+}
+
+function render() {
+  chartObserver?.disconnect();
+  const { account, cycles, trades, cash } = state.workspace;
+  const cycle = cycles.find(c => c.id === state.cycle);
+  const active = cycles.find(c => c.status === 'active');
+  const live = trades.filter(t => t.cycle_id === cycle?.id && !t.deleted_at);
+  const recycled = state.page === 'recycle';
+  const points = curves(cycle?.initial_capital ?? account.initial_capital, live, cash.filter(c => c.cycle_id === cycle?.id));
+  const metric = summarize(live);
+  const tabs = { overview: '概览', trades: '交易记录', recycle: '回收站' };
+  root.innerHTML = `<header class="top"><div class="top-inner">${brand}<div class="top-actions">
+    <button id="refresh">刷新</button><button id="signout">退出</button></div></div></header>
+    <div class="shell"><nav aria-label="页面">${Object.entries(tabs).map(([id, label]) =>
+      `<button data-page="${id}" ${state.page === id ? 'aria-current="page"' : ''}>${label}</button>`).join('')}</nav>
+    <main><div class="heading"><div><p class="muted">${html(account.name)} · USD</p><h1>${tabs[state.page]}</h1></div>
+    <div class="cycle-actions">
+      ${cycles.length ? `<select id="cycle" aria-label="交易周期">${cycles.map(c =>
+        `<option value="${html(c.id)}" ${c.id === cycle?.id ? 'selected' : ''}>${html(title(c))} · ${c.status === 'active' ? '进行中' : '已封存'}</option>`).join('')}</select>` : ''}
+      ${!active ? '<button id="new-cycle" class="primary">新建周期</button>' : ''}
+      ${cycle?.status === 'active' ? '<button id="archive">封存</button>' : ''}
+    </div></div><p role="status"></p>
+    ${state.page === 'overview' ? `<div class="metrics">
+      ${[['初始资金',money(cycle?.initial_capital ?? account.initial_capital)],['当前权益',money(cycle?.ending_capital ?? points.at(-1).equity)],
+        ['净盈亏',money(metric.net)],['胜率',metric.winRate == null ? '—' : (100 * metric.winRate).toFixed(1) + '%'],
+        ['盈利因子',metric.profitFactor == null ? '—' : metric.profitFactor === Infinity ? '∞' : metric.profitFactor.toFixed(2)],
+        ['平均 R',metric.meanR == null ? '—' : metric.meanR.toFixed(2)]]
+        .map(([label, value]) => `<section class="card metric"><span>${label}</span><strong>${value}</strong></section>`).join('')}</div>
+      <section class="card chart"><div class="section-head"><h2>资金曲线</h2><div class="legend"><span>交易盈亏</span><span>含资金流水</span></div></div>
+      ${points.length < 2 ? '<div class="empty">录入交易或资金流水后显示曲线</div>' : '<canvas id="chart" role="img" aria-label="资金曲线图"></canvas>'}</section>` : ''}
+    <section class="card"><div class="section-head"><h2>${recycled ? '已删除交易' : state.page === 'overview' ? '最近交易' : '全部交易'}</h2>
+      <span class="muted">${recycled ? trades.filter(t => t.deleted_at).length : live.length} 笔</span></div>
+      ${renderTable(recycled ? trades.filter(t => t.deleted_at) : state.page === 'overview' ? live.slice(0, 6) : live, recycled)}</section>
+    </main></div>${cycle?.status === 'active' && !recycled ? '<button class="primary floating" id="new-trade">＋ 记一笔</button>' : ''}`;
+  const bind = (selector, action) => {
+    const node = root.querySelector(selector);
+    if (node) node.onclick = action;
+  };
+  root.querySelectorAll('[data-page]').forEach(button => button.onclick = () => {
+    state.page = button.dataset.page;
+    render();
+  });
+  root.querySelectorAll('[data-trade]').forEach(button => button.onclick = () => {
+    tradeEditor(trades.find(trade => trade.id === button.dataset.trade), recycled);
+  });
+  const select = root.querySelector('#cycle');
+  if (select) select.onchange = () => { state.cycle = select.value; render(); };
+  bind('#signout', async () => {
+    const { error } = await client.auth.signOut();
+    if (error) workspaceError(error);
+  });
+  bind('#refresh', () => refresh().catch(workspaceError));
+  bind('#new-trade', () => tradeEditor());
+  bind('#new-cycle', () => cycleEditor(cycles[0], account));
+  bind('#archive', () => openEditor('封存周期', `<p>封存「${html(title(cycle))}」后，将结算并锁定本期交易和资金流水。</p>`,
+    '确认封存', async () => unwrap(await client.rpc('archive_trading_cycle', { p_cycle_id: cycle.id }))));
+  const canvas = root.querySelector('#chart');
+  if (canvas) {
+    drawChart(canvas, points);
+    chartObserver = new ResizeObserver(() => drawChart(canvas, points));
+    chartObserver.observe(canvas);
+  }
+}
+
+function drawChart(canvas, points) {
+  const context = canvas.getContext('2d');
+  const ratio = window.devicePixelRatio || 1;
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  canvas.width = width * ratio;
+  canvas.height = height * ratio;
+  context.scale(ratio, ratio);
+  const values = points.flatMap(p => [p.trading, p.equity]);
+  const min = values.reduce((a, b) => Math.min(a, b));
+  const max = values.reduce((a, b) => Math.max(a, b));
+  const span = max - min || 1;
+  const left = 74;
+  const right = width - 10;
+  const top = 16;
+  const bottom = height - 18;
+  context.font = '11px system-ui';
+  for (let i = 0; i < 5; i++) {
+    const y = top + (bottom - top) * i / 4;
+    context.strokeStyle = '#263244';
+    context.beginPath();
+    context.moveTo(left, y);
+    context.lineTo(right, y);
+    context.stroke();
+    context.fillStyle = '#9cabc0';
+    context.fillText(money(max - (max - min) * i / 4), 0, y + 4, left - 8);
+  }
+  for (const [key, color] of [['equity', '#8297ee'], ['trading', '#50d6af']]) {
+    context.strokeStyle = color;
+    context.lineWidth = 2;
+    context.beginPath();
+    points.forEach((p, i) => {
+      const x = left + (right - left) * i / (points.length - 1);
+      const y = max === min ? (top + bottom) / 2 : bottom - (bottom - top) * (p[key] - min) / span;
+      if (i === 0) context.moveTo(x, y); else context.lineTo(x, y);
+    });
+    context.stroke();
+  }
+}
+
+function openEditor(heading, body, actionLabel, action, secondary) {
+  dialog.innerHTML = `<form><div class="section-head"><h2 id="dialog-title">${heading}</h2>
+    <button type="button" id="close-dialog" aria-label="关闭">×</button></div>
+    ${body}<p role="status"></p><div class="dialog-actions">
+    ${secondary ? '<button type="button" class="danger" id="secondary">移入回收站</button>' : ''}
+    ${action ? `<button type="submit" class="primary">${actionLabel}</button>` : ''}</div></form>`;
+  dialog.setAttribute('aria-labelledby', 'dialog-title');
+  const form = dialog.querySelector('form');
+  const close = dialog.querySelector('#close-dialog');
+  close.onclick = () => dialog.close();
+  if (action) form.onsubmit = event => {
+    event.preventDefault();
+    submit(form, async data => {
+      await action(data);
+      dialog.close();
+      await refresh().catch(workspaceError);
+    });
+  };
+  if (secondary) dialog.querySelector('#secondary').onclick = () => {
+    openEditor('移入回收站', '<p>这笔交易将从统计中移除，可以在回收站恢复。</p>', '确认删除', secondary);
+  };
+  if (!dialog.open) dialog.showModal();
+}
+
+function cycleEditor(previous, account) {
+  const carry = previous?.status === 'archived' && previous.ending_capital != null && Number(previous.ending_capital) >= 0;
+  openEditor('新建周期', `<label>周期名称<input name="name" maxlength="80" placeholder="选填"></label>
+    <label>初始资金来源<select name="mode"><option value="reset">手动设置</option>
+      ${carry ? `<option value="carry">承接上期 ${money(previous.ending_capital)}</option>` : ''}</select></label>
+    <label id="capital-label">初始资金（USD）<input name="capital" type="number" min="0" step="0.01" value="${html(account.initial_capital)}" required></label>`,
+    '创建周期', async data => {
+      const mode = data.get('mode');
+      const cycle = unwrap(await client.rpc('create_trading_cycle', {
+        p_account_id: account.id, p_capital_mode: mode,
+        p_initial_capital: mode === 'reset' ? data.get('capital') : null,
+        p_name: data.get('name') || null,
+      }));
+      state.cycle = cycle.id;
+    });
+  dialog.querySelector('[name=mode]').onchange = event => {
+    const carryMode = event.target.value === 'carry';
+    dialog.querySelector('#capital-label').hidden = carryMode;
+    dialog.querySelector('[name=capital]').disabled = carryMode;
+  };
+}
+
+function tradeEditor(trade, recycled = false) {
+  const workspace = state.workspace;
+  const cycleId = trade?.cycle_id ?? state.cycle;
+  const active = workspace.cycles.some(c => c.id === cycleId && c.status === 'active');
+  if (recycled) {
+    openEditor('恢复交易', `<p>${html(trade.symbol_code)} · ${money(trade.final_net_pnl)}</p>
+      <p>${active ? '恢复后，交易会重新计入本期统计。' : '该周期已封存，交易已锁定。'}</p>`,
+      '恢复交易', active ? () => writeTrade({ deleted_at: null }, trade) : null);
+    return;
+  }
+  const input = (key, label, step = 'any', extra = '') =>
+    `<label>${label}<input name="${key}" type="number" step="${step}" value="${html(trade?.[key])}" ${extra}></label>`;
+  openEditor(trade ? '交易详情' : '新增交易', `<fieldset ${active ? '' : 'disabled'}>
+    <div class="fields"><label>品种<select name="symbol_code">${symbols.map(s => `<option ${s === trade?.symbol_code ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
+    <label>方向<select name="direction"><option value="long">做多</option><option value="short" ${trade?.direction === 'short' ? 'selected' : ''}>做空</option></select></label>
+    ${input('final_net_pnl', '最终净盈亏（USD）', '0.01', 'required')}
+    ${input('initial_risk_amount', '初始风险（USD）', '0.01', 'min="0"')}
+    <label>开仓时间 · UTC+2<input type="datetime-local" name="opened_at" value="${serverInput(trade?.opened_at)}"></label>
+    <label>平仓时间 · UTC+2<input type="datetime-local" name="closed_at" value="${serverInput(trade?.closed_at)}"></label></div>
+    <details><summary>价格与仓位</summary><div class="fields">
+    ${input('open_price','开仓价','any','min="0"')}${input('close_price','平仓价','any','min="0"')}
+    ${input('quantity','仓位数量','any','min="0"')}${input('initial_stop_price','初始止损价','any','min="0"')}
+    </div></details>
+    <label>复盘笔记<textarea name="review_notes" rows="3" maxlength="10000">${html(trade?.review_notes)}</textarea></label>
+    </fieldset>`, '保存交易', active ? async data => {
+      const optional = key => data.get(key) || null;
+      const time = key => data.get(key) === serverInput(trade?.[key]) ? trade?.[key] ?? null : serverTime(data.get(key));
+      const opened = time('opened_at');
+      const closed = time('closed_at');
+      if (opened && closed && Date.parse(closed) < Date.parse(opened)) throw new Error('平仓时间不能早于开仓时间。');
+      const symbol = data.get('symbol_code');
+      await writeTrade({
+        account_id: workspace.account.id, cycle_id: cycleId, symbol_code: symbol, direction: data.get('direction'),
+        final_net_pnl: data.get('final_net_pnl'), initial_risk_amount: optional('initial_risk_amount'),
+        opened_at: opened, closed_at: closed, open_price: optional('open_price'), close_price: optional('close_price'),
+        quantity: optional('quantity'), quantity_unit: optional('quantity') ? ({ XAUUSD: '手', BTCUSD: 'BTC', ETHUSD: 'ETH' })[symbol] : null,
+        initial_stop_price: optional('initial_stop_price'), review_notes: data.get('review_notes').trim() || null,
+      }, trade);
+    } : null, trade && active ? () => writeTrade({ deleted_at: new Date().toISOString() }, trade) : undefined);
+}
+
+client.auth.onAuthStateChange((event, session) => {
+  const next = session?.user ?? null;
+  const changed = state.user?.id !== next?.id;
+  state.user = next;
+  if (changed) {
+    ++loadVersion;
+    chartObserver?.disconnect();
+    state.workspace = null;
+    state.cycle = null;
+    state.page = 'overview';
+    if (dialog.open) dialog.close();
+  }
+  if (event === 'PASSWORD_RECOVERY') state.authMode = 'recovery';
+  if (!next || state.authMode === 'recovery') renderAuth();
+  else if (changed || !state.workspace) setTimeout(() => refresh().catch(workspaceError), 0);
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && state.user && state.workspace && !dialog.open && state.authMode !== 'recovery') {
+    refresh().catch(workspaceError);
+  }
+});
