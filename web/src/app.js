@@ -1,10 +1,11 @@
 import './style.css';
-import { client, readWorkspace, redirectTo, unwrap, writeTrade } from './data.js';
-import { curves, money, serverInput, serverTime, summarize } from './metrics.js';
+import { client, readWorkspace, redirectTo, unwrap, writeCash, writeTrade } from './data.js';
+import { cashDelta, curves, money, serverInput, serverTime, summarize } from './metrics.js';
 
 const root = document.querySelector('#app');
 const dialog = document.querySelector('#editor');
 const symbols = ['XAUUSD', 'BTCUSD', 'ETHUSD'];
+const cashTypes = { deposit: '存入', withdrawal: '取出', adjustment: '调整' };
 const state = { user: null, workspace: null, cycle: null, page: 'overview', authMode: 'login' };
 let loadVersion = 0;
 let chartObserver;
@@ -117,9 +118,10 @@ function render() {
   const active = cycles.find(c => c.status === 'active');
   const live = trades.filter(t => t.cycle_id === cycle?.id && !t.deleted_at);
   const recycled = state.page === 'recycle';
-  const points = curves(cycle?.initial_capital ?? account.initial_capital, live, cash.filter(c => c.cycle_id === cycle?.id));
+  const flows = cash.filter(c => c.cycle_id === cycle?.id);
+  const points = curves(cycle?.initial_capital ?? account.initial_capital, live, flows);
   const metric = summarize(live);
-  const tabs = { overview: '概览', trades: '交易记录', recycle: '回收站' };
+  const tabs = { overview: '概览', trades: '交易记录', funds: '资金管理', recycle: '回收站' };
   root.innerHTML = `<header class="top"><div class="top-inner">${brand}<div class="top-actions">
     <button id="refresh">刷新</button><button id="signout">退出</button></div></div></header>
     <div class="shell"><nav aria-label="页面">${Object.entries(tabs).map(([id, label]) =>
@@ -139,10 +141,10 @@ function render() {
         .map(([label, value]) => `<section class="card metric"><span>${label}</span><strong>${value}</strong></section>`).join('')}</div>
       <section class="card chart"><div class="section-head"><h2>资金曲线</h2><div class="legend"><span>交易盈亏</span><span>含资金流水</span></div></div>
       ${points.length < 2 ? '<div class="empty">录入交易或资金流水后显示曲线</div>' : '<canvas id="chart" role="img" aria-label="资金曲线图"></canvas>'}</section>` : ''}
-    <section class="card"><div class="section-head"><h2>${recycled ? '已删除交易' : state.page === 'overview' ? '最近交易' : '全部交易'}</h2>
+    ${state.page === 'funds' ? renderFunds(cycle, account, flows, points.at(-1).equity) : `<section class="card"><div class="section-head"><h2>${recycled ? '已删除交易' : state.page === 'overview' ? '最近交易' : '全部交易'}</h2>
       <span class="muted">${recycled ? trades.filter(t => t.deleted_at).length : live.length} 笔</span></div>
-      ${renderTable(recycled ? trades.filter(t => t.deleted_at) : state.page === 'overview' ? live.slice(0, 6) : live, recycled)}</section>
-    </main></div>${cycle?.status === 'active' && !recycled ? '<button class="primary floating" id="new-trade">＋ 记一笔</button>' : ''}`;
+      ${renderTable(recycled ? trades.filter(t => t.deleted_at) : state.page === 'overview' ? live.slice(0, 6) : live, recycled)}</section>`}
+    </main></div>${cycle?.status === 'active' && !recycled && state.page !== 'funds' ? '<button class="primary floating" id="new-trade">＋ 记一笔</button>' : ''}`;
   const bind = (selector, action) => {
     const node = root.querySelector(selector);
     if (node) node.onclick = action;
@@ -163,6 +165,11 @@ function render() {
   bind('#refresh', () => refresh().catch(workspaceError));
   bind('#new-trade', () => tradeEditor());
   bind('#new-cycle', () => cycleEditor(cycles[0], account));
+  bind('#new-cash', () => cashEditor(cycle));
+  bind('#account-capital', () => accountCapitalEditor(account));
+  root.querySelectorAll('[data-cash]').forEach(button => button.onclick = () => {
+    cashEditor(cycle, flows.find(flow => flow.id === button.dataset.cash));
+  });
   bind('#archive', () => openEditor('封存周期', `<p>封存「${html(title(cycle))}」后，将结算并锁定本期交易和资金流水。</p>`,
     '确认封存', async () => unwrap(await client.rpc('archive_trading_cycle', { p_cycle_id: cycle.id }))));
   const canvas = root.querySelector('#chart');
@@ -171,6 +178,61 @@ function render() {
     chartObserver = new ResizeObserver(() => drawChart(canvas, points));
     chartObserver.observe(canvas);
   }
+}
+
+
+function renderFunds(cycle, account, flows, equity) {
+  const net = flows.reduce((total, flow) => total + Math.round(cashDelta(flow) * 100), 0) / 100;
+  const active = cycle?.status === 'active';
+  return `<div class="metrics">
+    <section class="card metric"><span>账户默认初始资金</span><strong>${money(account.initial_capital)}</strong></section>
+    <section class="card metric"><span>本期净资金流水</span><strong>${cycle ? money(net) : '—'}</strong></section>
+    <section class="card metric"><span>本期权益</span><strong>${cycle ? money(cycle.ending_capital ?? equity) : '—'}</strong></section></div>
+    <section class="card"><div class="section-head"><h2>资金流水 · USD</h2>
+      <div class="cycle-actions"><button id="account-capital">设置初始资金</button>
+      ${active ? '<button class="primary" id="new-cash">新增流水</button>' : ''}</div></div>
+      ${!flows.length ? '<div class="empty">这个周期还没有资金流水</div>' : `<div class="table-wrap">
+        <table><thead><tr><th>时间 · UTC+2</th><th>类型</th><th>变动</th><th>备注</th>${active ? '<th>操作</th>' : ''}
+        </tr></thead><tbody>${flows.slice().reverse().map(flow => `<tr>
+          <td>${dateText(flow.occurred_at)}</td><td>${html(cashTypes[flow.type])}</td>
+          <td class="${cashDelta(flow) < 0 ? 'negative' : 'positive'}">${money(cashDelta(flow))}</td>
+          <td class="flow-note">${html(flow.note || '—')}</td>
+          ${active ? `<td><button class="row-action" data-cash="${html(flow.id)}">编辑</button></td>` : ''}</tr>`).join('')}
+        </tbody></table></div>`}</section>`;
+}
+
+function accountCapitalEditor(account) {
+  openEditor('设置账户默认初始资金', `<p>用于新周期的手动初始资金默认值。</p>
+    <label>初始资金（USD）<input name="capital" type="number" step="0.01" min="0" value="${html(account.initial_capital)}" required></label>`,
+    '保存', async data => {
+      const updated = unwrap(await client.from('accounts').update({ initial_capital: data.get('capital') })
+        .eq('id', account.id).eq('version', account.version).select('id').maybeSingle());
+      if (!updated) throw new Error('账户已在其他设备更新。请刷新后重试。');
+    });
+}
+
+function cashEditor(cycle, flow) {
+  openEditor(flow ? '编辑资金流水' : '新增资金流水', `
+    <label>类型<select name="type">${Object.entries(cashTypes).map(([id, label]) =>
+      `<option value="${id}" ${flow?.type === id ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
+    <label>金额（USD）<input name="amount" type="number" step="0.01" value="${html(flow?.amount)}" required></label>
+    <label>时间 · UTC+2<input type="datetime-local" name="at" value="${serverInput(flow?.occurred_at ?? new Date().toISOString())}" required></label>
+    <label>备注<textarea name="note" rows="2" maxlength="500">${html(flow?.note)}</textarea></label>`,
+    '保存流水', async data => {
+      const type = data.get('type');
+      const amount = data.get('amount');
+      if (!Number(amount) || (type !== 'adjustment' && Number(amount) < 0)) {
+        throw new Error(type === 'adjustment' ? '调整金额必须为非零值。' : '存入和取出金额必须大于零。');
+      }
+      const at = data.get('at');
+      await writeCash({
+        account_id: cycle.account_id,
+        cycle_id: cycle.id,
+        type, amount,
+        occurred_at: at === serverInput(flow?.occurred_at) ? flow.occurred_at : serverTime(at),
+        note: data.get('note').trim() || null,
+      }, flow);
+    }, flow ? () => writeCash({ deleted_at: new Date().toISOString() }, flow) : undefined, '删除流水');
 }
 
 function drawChart(canvas, points) {
@@ -213,11 +275,11 @@ function drawChart(canvas, points) {
   }
 }
 
-function openEditor(heading, body, actionLabel, action, secondary) {
+function openEditor(heading, body, actionLabel, action, secondary, secondaryLabel = '移入回收站') {
   dialog.innerHTML = `<form><div class="section-head"><h2 id="dialog-title">${heading}</h2>
     <button type="button" id="close-dialog" aria-label="关闭">×</button></div>
     ${body}<p role="status"></p><div class="dialog-actions">
-    ${secondary ? '<button type="button" class="danger" id="secondary">移入回收站</button>' : ''}
+    ${secondary ? '<button type="button" class="danger" id="secondary">' + secondaryLabel + '</button>' : ''}
     ${action ? `<button type="submit" class="primary">${actionLabel}</button>` : ''}</div></form>`;
   dialog.setAttribute('aria-labelledby', 'dialog-title');
   const form = dialog.querySelector('form');
@@ -232,7 +294,8 @@ function openEditor(heading, body, actionLabel, action, secondary) {
     });
   };
   if (secondary) dialog.querySelector('#secondary').onclick = () => {
-    openEditor('移入回收站', '<p>这笔交易将从统计中移除，可以在回收站恢复。</p>', '确认删除', secondary);
+    const text = secondaryLabel === '移入回收站' ? '这笔交易将从统计中移除，可以在回收站恢复。' : '这笔资金流水将从权益和结算中移除。';
+    openEditor(secondaryLabel, '<p>' + text + '</p>', '确认', secondary);
   };
   if (!dialog.open) dialog.showModal();
 }
