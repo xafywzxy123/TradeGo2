@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "scripts": {
     "dev": "vite",
-    "build": "vite build --base=./"
+    "build": "vite build --base=./ && node scripts/build-service-worker.mjs"
   },
   "type": "module",
   "dependencies": {

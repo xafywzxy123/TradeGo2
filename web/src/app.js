@@ -1,4 +1,5 @@
 import './style.css';
+import { bindPwaControls, pwaControls } from './install.js';
 import { dataFile, downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport } from './reports.js';
 import { calendarDays, groupTrades, shiftMonth, tradeDay, tradeStatistics } from './analytics.js';
 import { imageStage, readImages, signImages, stages, uploadImage, validateImage } from './images.js';
@@ -52,7 +53,9 @@ function renderAuth() {
     <div class="auth-actions">${mode === 'login'
       ? '<button data-auth="signup">创建账号</button><button data-auth="reset">忘记密码</button>'
       : '<button data-auth="login">返回登录</button>'}</div>
+    <div class="auth-actions">${pwaControls}</div>
   </section></main>`;
+  bindPwaControls(installInstructions);
   root.querySelector('#auth-form').onsubmit = event => {
     event.preventDefault();
     submit(event.currentTarget, async form => {
@@ -96,11 +99,11 @@ async function refresh() {
 
 function workspaceError(error) {
   if (state.workspace) {
-    notice(root, error.message || '同步失败，请重试。', true);
+    notice(root, navigator.onLine ? (error.message || '同步失败，请重试。') : '当前离线，暂时无法同步交易。', true);
     return;
   }
   root.innerHTML = `<main class="auth"><section class="auth-card">${brand}<h1>无法加载交易记录</h1>
-    <p class="error">${html(error.message)}</p><button class="primary">重试</button></section></main>`;
+    <p class="error">${html(navigator.onLine ? error.message : '当前离线，联网后可重新加载交易记录。')}</p><button class="primary">重试</button></section></main>`;
   root.querySelector('button').onclick = () => refresh().catch(workspaceError);
 }
 
@@ -132,7 +135,7 @@ function render() {
   const latestTrade = live.find(t => t.closed_at);
   const month = state.month ?? (latestTrade ? tradeDay(latestTrade).slice(0, 7) : currentMonth);
   root.innerHTML = `<header class="top"><div class="top-inner">${brand}<div class="top-actions">
-    <button id="refresh">刷新</button><button id="signout">退出</button></div></div></header>
+    ${pwaControls}<button id="refresh">刷新</button><button id="signout">退出</button></div></div></header>
     <div class="shell"><nav aria-label="页面">${Object.entries(tabs).map(([id, label]) =>
       `<button data-page="${id}" ${state.page === id ? 'aria-current="page"' : ''}>${label}</button>`).join('')}</nav>
     <main><div class="heading"><div><p class="muted">${html(account.name)} · USD</p><h1>${tabs[state.page]}</h1></div>
@@ -218,6 +221,7 @@ function render() {
   bind('#archive', () => openEditor('封存周期', `<p>封存「${html(title(cycle))}」后，将结算并锁定本期交易和资金流水。</p>`,
     '确认封存', async () => unwrap(await client.rpc('archive_trading_cycle', { p_cycle_id: cycle.id }))));
   bindReports(cycle);
+  bindPwaControls(installInstructions);
   const canvas = root.querySelector('#chart');
   if (canvas) {
     drawChart(canvas, points);
@@ -625,6 +629,10 @@ function drawChart(canvas, points) {
     });
     context.stroke();
   }
+}
+
+function installInstructions() {
+  openEditor('安装 TradeGo', '<p>在 Safari 点分享，再点「添加到主屏幕」。</p>');
 }
 
 function openEditor(heading, body, actionLabel, action, secondary, secondaryLabel = '移入回收站', secondaryDescription = '这笔交易将从统计中移除，可以在回收站恢复。') {
