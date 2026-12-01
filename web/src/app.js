@@ -1,4 +1,5 @@
 import './style.css';
+import { imageStage, readImages, signImages, stages, uploadImage, validateImage } from './images.js';
 import { client, readTradeTags, readWorkspace, redirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade } from './data.js';
 import { cashDelta, curves, money, serverInput, serverTime, summarize } from './metrics.js';
 
@@ -269,6 +270,90 @@ function bindTradeTags(details, trade, active) {
   };
 }
 
+function bindTradeImages(details, trade, active, userId) {
+  const container = details.querySelector('.images');
+  container.innerHTML = `
+    ${active ? `<div class="fields"><label>截图分类<select name="image_stage">${Object.entries(stages)
+      .map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}</select></label>
+      <label>选择截图<input name="image_files" type="file" accept="image/jpeg,image/png,image/webp" multiple></label></div>
+      <button type="button" data-upload>上传截图</button>` : ''}
+    <label>筛选分类<select data-filter><option value="">全部</option>${Object.entries(stages)
+      .map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}</select></label>
+    <div class="image-grid"></div><div class="image-controls">
+      <button type="button" data-prev>上一页</button><span data-count></span>
+      <button type="button" data-next>下一页</button><button type="button" data-refresh>刷新预览</button></div>`;
+  const grid = container.querySelector('.image-grid');
+  const filter = container.querySelector('[data-filter]');
+  const previous = container.querySelector('[data-prev]');
+  const next = container.querySelector('[data-next]');
+  const fileInput = container.querySelector('[name=image_files]');
+  const upload = container.querySelector('[data-upload]');
+  const pageSize = 12;
+  let images;
+  let page = 0;
+  let renderVersion = 0;
+
+  async function renderPage() {
+    const version = ++renderVersion;
+    const visible = images.filter(image => !filter.value || imageStage(image) === filter.value);
+    const pages = Math.max(1, Math.ceil(visible.length / pageSize));
+    page = Math.min(page, pages - 1);
+    const current = visible.slice(page * pageSize, (page + 1) * pageSize);
+    previous.disabled = page === 0;
+    next.disabled = page >= pages - 1;
+    container.querySelector('[data-count]').textContent = visible.length + ' 张 · ' + (page + 1) + '/' + pages;
+    grid.textContent = current.length ? '正在加载预览…' : '没有截图';
+    const urls = await signImages(current);
+    if (version !== renderVersion || !details.isConnected) return;
+    grid.innerHTML = current.length ? current.map(image => {
+      const label = image.file_name || '交易截图';
+      const url = urls.get(image.storage_path);
+      return `<figure>${url ? `<a href="${html(url)}" target="_blank" rel="noopener noreferrer">
+        <img src="${html(url)}" alt="${html(label)}" loading="lazy"></a>` : '<div class="muted">预览不可用</div>'}
+        <figcaption><span>${stages[imageStage(image)]}</span>${html(label)}</figcaption></figure>`;
+    }).join('') : '没有截图';
+  }
+
+  async function loadImages() {
+    images = await readImages(trade.id);
+    await renderPage();
+  }
+
+  const report = error => notice(details, error.message || '无法读取截图。', true);
+  details.ontoggle = () => {
+    if (details.open) loadImages().catch(report);
+  };
+  previous.onclick = () => { page--; renderPage().catch(report); };
+  next.onclick = () => { page++; renderPage().catch(report); };
+  filter.onchange = () => { page = 0; if (images) renderPage().catch(report); };
+  container.querySelector('[data-refresh]').onclick = () => loadImages().catch(report);
+  previous.disabled = next.disabled = true;
+  if (!upload) return;
+
+  upload.onclick = async () => {
+    const files = [...fileInput.files];
+    if (!files.length) { notice(details, '请先选择截图。', true); return; }
+    upload.disabled = fileInput.disabled = true;
+    const stage = container.querySelector('[name=image_stage]').value;
+    let uploaded = 0;
+    try {
+      files.forEach(validateImage);
+      for (const file of files) {
+        notice(details, '正在上传 ' + (uploaded + 1) + '/' + files.length + '…');
+        await uploadImage(userId, trade.id, stage, file);
+        uploaded++;
+      }
+      notice(details, '已上传 ' + uploaded + ' 张截图。');
+    } catch (error) {
+      notice(details, '已上传 ' + uploaded + ' 张。' + (error.message || '上传失败。'), true);
+    } finally {
+      if (uploaded) fileInput.value = '';
+      upload.disabled = fileInput.disabled = false;
+      if (details.isConnected && uploaded) await loadImages().catch(report);
+    }
+  };
+}
+
 function renderFunds(cycle, account, flows, equity) {
   const net = flows.reduce((total, flow) => total + Math.round(cashDelta(flow) * 100), 0) / 100;
   const active = cycle?.status === 'active';
@@ -437,7 +522,7 @@ function tradeEditor(trade, recycled = false) {
     </div></details>
     <label>复盘笔记<textarea name="review_notes" rows="3" maxlength="10000">${html(trade?.review_notes)}</textarea></label>
     </fieldset>
-    ${trade ? '<details id="trade-tags"><summary>错误标签</summary><div class="tag-links"></div><p role="status"></p></details>' : ''}`, '保存交易', active ? async data => {
+    ${trade ? '<details id="trade-tags"><summary>错误标签</summary><div class="tag-links"></div><p role="status"></p></details><details id="trade-images"><summary>交易截图</summary><div class="images"></div><p role="status"></p></details>' : ''}`, '保存交易', active ? async data => {
       const optional = key => data.get(key) || null;
       const time = key => data.get(key) === serverInput(trade?.[key]) ? trade?.[key] ?? null : serverTime(data.get(key));
       const opened = time('opened_at');
@@ -454,6 +539,8 @@ function tradeEditor(trade, recycled = false) {
     } : null, trade && active ? () => writeTrade({ deleted_at: new Date().toISOString() }, trade) : undefined);
   const tagDetails = dialog.querySelector('#trade-tags');
   if (tagDetails) bindTradeTags(tagDetails, trade, active);
+  const imageDetails = dialog.querySelector('#trade-images');
+  if (imageDetails) bindTradeImages(imageDetails, trade, active, state.user.id);
 
 }
 
