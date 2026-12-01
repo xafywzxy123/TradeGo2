@@ -44,6 +44,7 @@ jobs:
             if curl -fsS http://127.0.0.1:4173/ >/dev/null 2>&1; then break; fi
             sleep 1
           done
+          node tests/auth-recovery-browser.mjs
           node tests/offline-browser.mjs
       - uses: actions/upload-artifact@v4
         with:

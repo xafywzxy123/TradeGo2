@@ -2,7 +2,14 @@ import { createClient } from '@supabase/supabase-js';
 import { projectKey, projectUrl } from './config.js';
 import { normalizeQueuedTrade } from './offline.js';
 
-export const client = createClient(projectUrl, projectKey);
+// Capture callback intent before the SDK consumes and clears URL fragments.
+const callbackUrl = new URL(location.href);
+const callbackFragment = new URLSearchParams(callbackUrl.hash.slice(1));
+export const recoveryLanding = callbackFragment.get('type') === 'recovery'
+  || callbackUrl.searchParams.get('type') === 'recovery'
+  || callbackFragment.has('error') || callbackFragment.has('error_code')
+  || callbackUrl.searchParams.has('error') || callbackUrl.searchParams.has('error_code');
+export const client = createClient(projectUrl, projectKey, { auth: { flowType:'implicit', detectSessionInUrl:true } });
 export const redirectTo = new URL(location.pathname, location.origin).href;
 
 export function unwrap({ data, error }) {

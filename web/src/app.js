@@ -4,7 +4,7 @@ import { bindPwaControls, pwaControls } from './install.js';
 import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport } from './reports.js';
 import { calendarDays, groupTrades, shiftMonth, strategyBreakdown, strategyIdsOf, tradeDay, tradeStatistics } from './analytics.js';
 import { imageStage, readImages, signImages, stages, uploadImage, validateImage } from './images.js';
-import { client, readTradeTags, readWorkspace, redirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade, writeTradeWithStrategies, writeQueuedTrade } from './data.js';
+import { client, readTradeTags, readWorkspace, recoveryLanding, redirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade, writeTradeWithStrategies, writeQueuedTrade } from './data.js';
 import { cashDelta, curves, money, serverInput, serverTime, summarize } from './metrics.js';
 
 const root = document.querySelector('#app');
@@ -13,7 +13,9 @@ const symbols = ['XAUUSD', 'BTCUSD', 'ETHUSD'];
 const strategyActive = s => s.is_active !== false && !s.deleted_at;
 const strategyDirection = { long: '做多', short: '做空', both: '双向' };
 const cashTypes = { deposit: '存入', withdrawal: '取出', adjustment: '调整' };
-const state = { user: null, workspace: null, cycle: null, page: 'overview', authMode: 'login', period: 'day', allAnalytics: false, analyticsSymbol: '', analyticsStrategy: '', month: null, day: null };
+const state = { user: null, workspace: null, cycle: null, page: 'overview', authMode: recoveryLanding ? 'recoveryPending' : 'login', period: 'day', allAnalytics: false, analyticsSymbol: '', analyticsStrategy: '', month: null, day: null };
+let recoveryUserId = null;
+const recovering = () => state.authMode.startsWith('recovery');
 let loadVersion = 0;
 let chartObserver;
 let pendingSync;
@@ -48,11 +50,25 @@ async function submit(form, action) {
 function renderAuth() {
   const mode = state.authMode;
   const captions = { login: '登录', signup: '注册', reset: '发送重置邮件', recovery: '更新密码' };
+  const recoveryMessages = {
+    recoveryPending: ['正在验证重置链接','正在验证邮箱链接，请勿关闭页面。'],
+    recoveryError: ['重置链接无效','链接可能已过期、已使用或无法验证，请重新申请重置邮件。'],
+    recoveryDone: ['密码已更新','请返回登录页面，使用新密码登录。'],
+  };
+  if (recoveryMessages[mode]) {
+    const [heading, message] = recoveryMessages[mode];
+    root.innerHTML = `<main class="auth"><section class="auth-card">${brand}<h1>${heading}</h1>
+      <p role="status">${message}</p><div class="auth-actions">${mode === 'recoveryError' ? '<button data-auth="reset">重新发送重置邮件</button>' : ''}
+      <button data-auth="login">返回登录</button></div></section></main>`;
+    bindAuthNavigation(mode);
+    return;
+  }
   root.innerHTML = `<main class="auth"><section class="auth-card">${brand}
     <h1>${captions[mode]}</h1>
     <form id="auth-form">
       ${mode === 'recovery' ? '' : '<label>邮箱<input name="email" type="email" autocomplete="email" required></label>'}
       ${mode === 'reset' ? '' : `<label>${mode === 'recovery' ? '新密码' : '密码'}<input name="password" type="password" autocomplete="${mode === 'login' ? 'current-password' : 'new-password'}" ${mode === 'login' ? '' : 'minlength="6"'} required></label>`}
+      ${mode === 'recovery' ? '<label>确认新密码<input name="confirm_password" type="password" autocomplete="new-password" minlength="6" required></label>' : ''}
       <button class="primary" type="submit">${captions[mode]}</button>
       <p role="status"></p>
     </form>
@@ -77,17 +93,37 @@ function renderAuth() {
         notice(target, '如果该邮箱可用，你将收到重置链接。');
       }
       if (mode === 'recovery') {
-        unwrap(await client.auth.updateUser({ password: credentials.password }));
-        state.authMode = 'login';
-        await refresh();
+        if (!recoveryUserId || state.user?.id !== recoveryUserId) throw new Error('重置会话已失效，请重新申请邮件。');
+        if (credentials.password !== form.get('confirm_password')) throw new Error('两次输入的新密码不一致。');
+        const result = unwrap(await client.auth.updateUser({ password: credentials.password }));
+        if (result.user?.id !== recoveryUserId) throw new Error('无法确认密码更新结果，请重新登录。');
+        recoveryUserId = null;
+        state.authMode = 'recoveryDone';
+        renderAuth();
       }
     });
   };
+  bindAuthNavigation(mode);
+}
+
+function bindAuthNavigation(mode) {
   root.querySelectorAll('[data-auth]').forEach(button => {
     button.onclick = async () => {
-      if (mode === 'recovery') await client.auth.signOut();
-      state.authMode = button.dataset.auth;
-      renderAuth();
+      if (state.authMode !== mode) return;
+      button.disabled = true;
+      try {
+        if (recovering()) {
+          // End the temporary recovery session before showing the login/reset form.
+          if (state.user) unwrap(await client.auth.signOut({scope:'local'}));
+          recoveryUserId = null;
+          history.replaceState(null, '', location.pathname);
+        }
+        state.authMode = button.dataset.auth;
+        renderAuth();
+      } catch {
+        notice(root, '退出恢复会话失败，请联网后重试。', true);
+        button.disabled = false;
+      }
     };
   });
 }
@@ -112,7 +148,7 @@ function syncFor(userId) {
 async function refresh() {
   const version = ++loadVersion;
   const userId = state.user?.id;
-  if (!userId) return;
+  if (!userId || recovering()) return;
   const store = storeFor(userId);
   if (navigator.onLine) {
     const failures = await syncFor(userId);
@@ -830,6 +866,7 @@ function tradeEditor(trade, recycled = false) {
 
 }
 
+if (recoveryLanding) renderAuth();
 client.auth.onAuthStateChange((event, session) => {
   const next = session?.user ?? null;
   const changed = state.user?.id !== next?.id;
@@ -847,22 +884,44 @@ client.auth.onAuthStateChange((event, session) => {
     state.allAnalytics = false;
     if (dialog.open) dialog.close();
   }
-  if (event === 'PASSWORD_RECOVERY') state.authMode = 'recovery';
-  if (!next || state.authMode === 'recovery') renderAuth();
+  if (event === 'PASSWORD_RECOVERY' && next) {
+    ++loadVersion;
+    chartObserver?.disconnect();
+    if (dialog.open) dialog.close();
+    recoveryUserId = next.id;
+    state.authMode = 'recovery';
+    history.replaceState(null, '', location.pathname);
+    renderAuth();
+    return;
+  }
+  if (recovering()) {
+    // INITIAL_SESSION may arrive before PASSWORD_RECOVERY. Never open the dashboard or
+    // trust an unrelated cached session; the verified event above can still replace this state.
+    if (state.authMode === 'recoveryPending' && event === 'INITIAL_SESSION') {
+      state.authMode = 'recoveryError';
+      renderAuth();
+    } else if (state.authMode === 'recovery' && (!next || next.id !== recoveryUserId)) {
+      recoveryUserId = null;
+      state.authMode = 'recoveryError';
+      renderAuth();
+    }
+    return;
+  }
+  if (!next) renderAuth();
   else if (changed || !state.workspace) setTimeout(() => refresh().catch(workspaceError), 0);
 });
 
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && state.user && state.workspace && !dialog.open && state.authMode !== 'recovery') {
+  if (!document.hidden && state.user && state.workspace && !dialog.open && !recovering()) {
     refresh().catch(workspaceError);
   }
 });
 
 for (const event of ['online', 'offline']) {
   window.addEventListener(event, () => {
-    if (state.user && state.authMode !== 'recovery' && !dialog.open) refresh().catch(workspaceError);
+    if (state.user && !recovering() && !dialog.open) refresh().catch(workspaceError);
   });
 }
 dialog.addEventListener('close', () => {
-  if (state.user && navigator.onLine && offlineMode) refresh().catch(workspaceError);
+  if (state.user && !recovering() && navigator.onLine && offlineMode) refresh().catch(workspaceError);
 });
