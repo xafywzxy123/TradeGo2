@@ -1,0 +1,42 @@
+import { createClient } from '@supabase/supabase-js';
+import { projectKey, projectUrl } from './config.js';
+
+export const client = createClient(projectUrl, projectKey);
+export const redirectTo = new URL(location.pathname, location.origin).href;
+
+export function unwrap({ data, error }) {
+  if (error) throw error;
+  return data;
+}
+
+async function list(table, configure) {
+  const limit = 250;
+  const rows = [];
+  for (let offset = 0; ; offset += limit) {
+    const page = unwrap(await configure(client.from(table).select('*')).range(offset, offset + limit - 1));
+    rows.push(...page);
+    if (page.length < limit) return rows;
+  }
+}
+
+export async function readWorkspace() {
+  const accounts = unwrap(await client.from('accounts').select('id,name,initial_capital')
+    .is('deleted_at', null).order('is_default', { ascending: false }).order('created_at').limit(1));
+  const account = accounts[0];
+  if (!account) throw new Error('账户初始化尚未完成。请重试。');
+  const [cycles, trades, cash] = await Promise.all([
+    list('trading_cycles', query => query.eq('account_id', account.id).order('cycle_number', { ascending: false })),
+    list('trades', query => query.eq('account_id', account.id)
+      .order('closed_at', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).order('id')),
+    list('cash_transactions', query => query.eq('account_id', account.id).is('deleted_at', null).order('occurred_at').order('id')),
+  ]);
+  return { account, cycles, trades, cash };
+}
+
+export async function writeTrade(payload, original) {
+  if (!original) return unwrap(await client.from('trades').insert(payload).select('id').single());
+  const updated = unwrap(await client.from('trades').update(payload)
+    .eq('id', original.id).eq('version', original.version).select('id').maybeSingle());
+  if (!updated) throw new Error('这笔交易已在其他设备更新。请关闭窗口并刷新后重试。');
+  return updated;
+}
