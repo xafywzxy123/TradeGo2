@@ -1,5 +1,5 @@
 import './style.css';
-import { client, readWorkspace, redirectTo, unwrap, writeCash, writeTrade } from './data.js';
+import { client, readTradeTags, readWorkspace, redirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade } from './data.js';
 import { cashDelta, curves, money, serverInput, serverTime, summarize } from './metrics.js';
 
 const root = document.querySelector('#app');
@@ -17,7 +17,7 @@ const title = cycle => cycle.name || '周期 ' + cycle.cycle_number;
 const brand = '<div class="brand"><span class="mark" aria-hidden="true">↗</span> TradeGo <span class="version">2.0</span></div>';
 
 function notice(target, value, error = false) {
-  const area = target.querySelector('[role="status"]');
+  const area = target.querySelector(':scope > [role="status"]') ?? target.querySelector('[role="status"]');
   area.textContent = value;
   area.classList.toggle('error', error);
 }
@@ -113,7 +113,7 @@ function renderTable(trades, recycled) {
 
 function render() {
   chartObserver?.disconnect();
-  const { account, cycles, trades, cash } = state.workspace;
+  const { account, cycles, trades, cash, strategies, tags } = state.workspace;
   const cycle = cycles.find(c => c.id === state.cycle);
   const active = cycles.find(c => c.status === 'active');
   const live = trades.filter(t => t.cycle_id === cycle?.id && !t.deleted_at);
@@ -121,7 +121,7 @@ function render() {
   const flows = cash.filter(c => c.cycle_id === cycle?.id);
   const points = curves(cycle?.initial_capital ?? account.initial_capital, live, flows);
   const metric = summarize(live);
-  const tabs = { overview: '概览', trades: '交易记录', funds: '资金管理', recycle: '回收站' };
+  const tabs = { overview: '概览', trades: '交易记录', funds: '资金管理', library: '策略与标签', recycle: '回收站' };
   root.innerHTML = `<header class="top"><div class="top-inner">${brand}<div class="top-actions">
     <button id="refresh">刷新</button><button id="signout">退出</button></div></div></header>
     <div class="shell"><nav aria-label="页面">${Object.entries(tabs).map(([id, label]) =>
@@ -141,10 +141,11 @@ function render() {
         .map(([label, value]) => `<section class="card metric"><span>${label}</span><strong>${value}</strong></section>`).join('')}</div>
       <section class="card chart"><div class="section-head"><h2>资金曲线</h2><div class="legend"><span>交易盈亏</span><span>含资金流水</span></div></div>
       ${points.length < 2 ? '<div class="empty">录入交易或资金流水后显示曲线</div>' : '<canvas id="chart" role="img" aria-label="资金曲线图"></canvas>'}</section>` : ''}
-    ${state.page === 'funds' ? renderFunds(cycle, account, flows, points.at(-1).equity) : `<section class="card"><div class="section-head"><h2>${recycled ? '已删除交易' : state.page === 'overview' ? '最近交易' : '全部交易'}</h2>
+    ${state.page === 'funds' ? renderFunds(cycle, account, flows, points.at(-1).equity) :
+    state.page === 'library' ? renderLibrary(strategies, tags) : `<section class="card"><div class="section-head"><h2>${recycled ? '已删除交易' : state.page === 'overview' ? '最近交易' : '全部交易'}</h2>
       <span class="muted">${recycled ? trades.filter(t => t.deleted_at).length : live.length} 笔</span></div>
       ${renderTable(recycled ? trades.filter(t => t.deleted_at) : state.page === 'overview' ? live.slice(0, 6) : live, recycled)}</section>`}
-    </main></div>${cycle?.status === 'active' && !recycled && state.page !== 'funds' ? '<button class="primary floating" id="new-trade">＋ 记一笔</button>' : ''}`;
+    </main></div>${cycle?.status === 'active' && !recycled && ['overview', 'trades'].includes(state.page) ? '<button class="primary floating" id="new-trade">＋ 记一笔</button>' : ''}`;
   const bind = (selector, action) => {
     const node = root.querySelector(selector);
     if (node) node.onclick = action;
@@ -167,6 +168,12 @@ function render() {
   bind('#new-cycle', () => cycleEditor(cycles[0], account));
   bind('#new-cash', () => cashEditor(cycle));
   bind('#account-capital', () => accountCapitalEditor(account));
+  bind('#new-strategy', () => strategyEditor());
+  bind('#new-tag', () => tagEditor());
+  root.querySelectorAll('[data-strategy]').forEach(button => button.onclick = () =>
+    strategyEditor(strategies.find(s => s.id === button.dataset.strategy)));
+  root.querySelectorAll('[data-tag]').forEach(button => button.onclick = () =>
+    tagEditor(tags.find(tag => tag.id === button.dataset.tag)));
   root.querySelectorAll('[data-cash]').forEach(button => button.onclick = () => {
     cashEditor(cycle, flows.find(flow => flow.id === button.dataset.cash));
   });
@@ -180,6 +187,87 @@ function render() {
   }
 }
 
+
+
+function renderLibrary(strategies, tags) {
+  const activeStrategies = strategies.filter(s => !s.deleted_at);
+  return `<section class="card"><div class="section-head"><h2>交易策略</h2>
+    <button class="primary" id="new-strategy">新增策略</button></div>
+    ${activeStrategies.length ? `<ul class="catalog">${activeStrategies.map(s => `<li>
+      <div><strong>${html(s.name)}</strong>${s.description ? `<p class="muted">${html(s.description)}</p>` : ''}</div>
+      <button data-strategy="${html(s.id)}">编辑</button></li>`).join('')}</ul>` : '<div class="empty">还没有交易策略</div>'}</section>
+    <section class="card"><div class="section-head"><h2>错误标签</h2><button class="primary" id="new-tag">新增标签</button></div>
+    <ul class="catalog">${tags.map(tag => `<li><div><strong>${html(tag.name)}</strong>
+      <p class="muted">${html(tag.category)}${tag.is_active ? '' : ' · 已停用'}</p></div>
+      <button data-tag="${html(tag.id)}">编辑</button></li>`).join('')}</ul></section>`;
+}
+
+function strategyEditor(strategy) {
+  openEditor(strategy ? '编辑策略' : '新增策略', `
+    <label>策略名称<input name="name" value="${html(strategy?.name)}" maxlength="50" required></label>
+    <label>策略说明<textarea name="description" maxlength="1000" rows="4">${html(strategy?.description)}</textarea></label>`,
+    '保存策略', async data => {
+      const name = data.get('name').trim();
+      if (!name) throw new Error('请输入策略名称。');
+      await writeStrategy({ name, description: data.get('description').trim() || null }, strategy);
+    }, strategy ? () => writeStrategy({ deleted_at: new Date().toISOString() }, strategy) : null,
+    '归档策略', '归档后，新交易无法选择此策略，已有交易仍保留关联。');
+}
+
+function tagEditor(tag) {
+  openEditor(tag ? '编辑错误标签' : '新增错误标签', `
+    <label>标签名称<input name="name" value="${html(tag?.name)}" maxlength="50" required></label>
+    <label>分类<input name="category" value="${html(tag?.category ?? '自定义')}" maxlength="30" required></label>
+    <label class="check"><input name="active" type="checkbox" ${tag?.is_active === false ? '' : 'checked'}>启用标签</label>`,
+    '保存标签', async data => {
+      const name = data.get('name').trim();
+      const category = data.get('category').trim();
+      if (!name || !category) throw new Error('请输入标签名称和分类。');
+      await writeMistakeTag({ name, category, is_active: data.has('active') }, tag);
+    });
+}
+
+function bindTradeTags(details, trade, active) {
+  const list = details.querySelector('.tag-links');
+  details.ontoggle = async () => {
+    if (!details.open || list.dataset.loaded || list.dataset.loading) return;
+    list.dataset.loading = 'true';
+    notice(details, '正在加载…');
+    try {
+      const links = await readTradeTags(trade.id);
+      const selected = new Set(links.map(link => link.tag_id));
+      const tags = state.workspace?.tags.filter(tag => selected.has(tag.id) || (active && tag.is_active)) ?? [];
+      if (!details.isConnected) return;
+      list.innerHTML = tags.length ? `<div class="tag-options">${tags.map(tag => `<label class="check">
+        <input type="checkbox" data-id="${html(tag.id)}" ${selected.has(tag.id) ? 'checked' : ''} ${active ? '' : 'disabled'}>
+        <span>${html(tag.name)}${tag.is_active ? '' : '（已停用）'}</span></label>`).join('')}</div>`
+        : '<p class="muted">没有可显示的标签</p>';
+      list.dataset.loaded = 'true';
+      notice(details, active && tags.length ? '勾选后立即保存。' : '');
+      list.querySelectorAll('input').forEach(input => {
+        input.onchange = async () => {
+          const checked = input.checked;
+          const tag = tags.find(item => item.id === input.dataset.id);
+          input.disabled = true;
+          try {
+            await setTradeTag(trade.id, tag.id, checked);
+            if (!tag.is_active && !checked) input.closest('label').remove();
+            notice(details, '标签已更新。');
+          } catch (error) {
+            input.checked = !checked;
+            notice(details, error.message || '标签更新失败。', true);
+          } finally {
+            input.disabled = false;
+          }
+        };
+      });
+    } catch (error) {
+      notice(details, error.message || '无法加载标签。关闭再展开可重试。', true);
+    } finally {
+      delete list.dataset.loading;
+    }
+  };
+}
 
 function renderFunds(cycle, account, flows, equity) {
   const net = flows.reduce((total, flow) => total + Math.round(cashDelta(flow) * 100), 0) / 100;
@@ -232,7 +320,7 @@ function cashEditor(cycle, flow) {
         occurred_at: at === serverInput(flow?.occurred_at) ? flow.occurred_at : serverTime(at),
         note: data.get('note').trim() || null,
       }, flow);
-    }, flow ? () => writeCash({ deleted_at: new Date().toISOString() }, flow) : undefined, '删除流水');
+    }, flow ? () => writeCash({ deleted_at: new Date().toISOString() }, flow) : undefined, '删除流水', '这笔资金流水将从权益和结算中移除。');
 }
 
 function drawChart(canvas, points) {
@@ -275,7 +363,7 @@ function drawChart(canvas, points) {
   }
 }
 
-function openEditor(heading, body, actionLabel, action, secondary, secondaryLabel = '移入回收站') {
+function openEditor(heading, body, actionLabel, action, secondary, secondaryLabel = '移入回收站', secondaryDescription = '这笔交易将从统计中移除，可以在回收站恢复。') {
   dialog.innerHTML = `<form><div class="section-head"><h2 id="dialog-title">${heading}</h2>
     <button type="button" id="close-dialog" aria-label="关闭">×</button></div>
     ${body}<p role="status"></p><div class="dialog-actions">
@@ -294,8 +382,7 @@ function openEditor(heading, body, actionLabel, action, secondary, secondaryLabe
     });
   };
   if (secondary) dialog.querySelector('#secondary').onclick = () => {
-    const text = secondaryLabel === '移入回收站' ? '这笔交易将从统计中移除，可以在回收站恢复。' : '这笔资金流水将从权益和结算中移除。';
-    openEditor(secondaryLabel, '<p>' + text + '</p>', '确认', secondary);
+    openEditor(secondaryLabel, '<p>' + secondaryDescription + '</p>', '确认', secondary);
   };
   if (!dialog.open) dialog.showModal();
 }
@@ -332,6 +419,7 @@ function tradeEditor(trade, recycled = false) {
       '恢复交易', active ? () => writeTrade({ deleted_at: null }, trade) : null);
     return;
   }
+  const strategies = workspace.strategies.filter(s => !s.deleted_at || s.id === trade?.strategy_id);
   const input = (key, label, step = 'any', extra = '') =>
     `<label>${label}<input name="${key}" type="number" step="${step}" value="${html(trade?.[key])}" ${extra}></label>`;
   openEditor(trade ? '交易详情' : '新增交易', `<fieldset ${active ? '' : 'disabled'}>
@@ -339,6 +427,8 @@ function tradeEditor(trade, recycled = false) {
     <label>方向<select name="direction"><option value="long">做多</option><option value="short" ${trade?.direction === 'short' ? 'selected' : ''}>做空</option></select></label>
     ${input('final_net_pnl', '最终净盈亏（USD）', '0.01', 'required')}
     ${input('initial_risk_amount', '初始风险（USD）', '0.01', 'min="0"')}
+    <label>策略<select name="strategy_id"><option value="">未选择</option>
+      ${strategies.map(s => `<option value="${html(s.id)}" ${s.id === trade?.strategy_id ? 'selected' : ''}>${html(s.name)}${s.deleted_at ? '（已归档）' : ''}</option>`).join('')}</select></label>
     <label>开仓时间 · UTC+2<input type="datetime-local" name="opened_at" value="${serverInput(trade?.opened_at)}"></label>
     <label>平仓时间 · UTC+2<input type="datetime-local" name="closed_at" value="${serverInput(trade?.closed_at)}"></label></div>
     <details><summary>价格与仓位</summary><div class="fields">
@@ -346,7 +436,8 @@ function tradeEditor(trade, recycled = false) {
     ${input('quantity','仓位数量','any','min="0"')}${input('initial_stop_price','初始止损价','any','min="0"')}
     </div></details>
     <label>复盘笔记<textarea name="review_notes" rows="3" maxlength="10000">${html(trade?.review_notes)}</textarea></label>
-    </fieldset>`, '保存交易', active ? async data => {
+    </fieldset>
+    ${trade ? '<details id="trade-tags"><summary>错误标签</summary><div class="tag-links"></div><p role="status"></p></details>' : ''}`, '保存交易', active ? async data => {
       const optional = key => data.get(key) || null;
       const time = key => data.get(key) === serverInput(trade?.[key]) ? trade?.[key] ?? null : serverTime(data.get(key));
       const opened = time('opened_at');
@@ -355,12 +446,15 @@ function tradeEditor(trade, recycled = false) {
       const symbol = data.get('symbol_code');
       await writeTrade({
         account_id: workspace.account.id, cycle_id: cycleId, symbol_code: symbol, direction: data.get('direction'),
-        final_net_pnl: data.get('final_net_pnl'), initial_risk_amount: optional('initial_risk_amount'),
+        strategy_id: optional('strategy_id'), final_net_pnl: data.get('final_net_pnl'), initial_risk_amount: optional('initial_risk_amount'),
         opened_at: opened, closed_at: closed, open_price: optional('open_price'), close_price: optional('close_price'),
         quantity: optional('quantity'), quantity_unit: optional('quantity') ? ({ XAUUSD: '手', BTCUSD: 'BTC', ETHUSD: 'ETH' })[symbol] : null,
         initial_stop_price: optional('initial_stop_price'), review_notes: data.get('review_notes').trim() || null,
       }, trade);
     } : null, trade && active ? () => writeTrade({ deleted_at: new Date().toISOString() }, trade) : undefined);
+  const tagDetails = dialog.querySelector('#trade-tags');
+  if (tagDetails) bindTradeTags(tagDetails, trade, active);
+
 }
 
 client.auth.onAuthStateChange((event, session) => {
