@@ -71,3 +71,14 @@ export async function setTradeTag(tradeId, tagId, enabled) {
     unwrap(await query.delete().eq('trade_id', tradeId).eq('tag_id', tagId));
   }
 }
+
+export async function writeQueuedTrade(userId, entry) {
+  const find = () => client.from('trades').select('id').eq('id', entry.id).eq('user_id', userId).maybeSingle();
+  if (unwrap(await find())) return;
+  const { error } = await client.from('trades').insert({ ...entry.payload, id: entry.id, user_id: userId });
+  if (!error) return;
+  // Another tab may have inserted this UUID, or the original response may have been lost.
+  const existing = await find();
+  if (existing.data) return;
+  throw error;
+}
