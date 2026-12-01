@@ -52,6 +52,7 @@ jobs:
           retention-days: 7
 
   deploy:
+    name: Publish TradeGo 2.0 preview
     needs: build
     if: github.ref == 'refs/heads/dev/tradego2'
     runs-on: ubuntu-latest
