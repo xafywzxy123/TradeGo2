@@ -72,3 +72,5 @@ summary{cursor:pointer;margin:8px 0;color:var(--muted)}
   .chart canvas{height:190px}
 }
 @media(max-width:390px){.fields{grid-template-columns:1fr}.top-actions{gap:4px}}
+
+.flow-note{max-width:24rem;min-width:7rem;white-space:normal;overflow-wrap:anywhere}
