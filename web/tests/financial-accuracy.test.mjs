@@ -161,3 +161,40 @@ test('empty, zero starting capital, filtered scope and recycled rows have distin
  const s=chronologyStats([...set,deleted],{initial:100,completeCycle:true});
  assert.equal(s.count,2);assert.equal(s.reason,null);assert.equal(s.maxDrawdownRate,5/110);
 });
+
+import {workspaceSignature,readStableWorkspace,SnapshotChangedError,assertReportSnapshot,strategySaveArgs} from '../src/snapshot.js';
+const snapshotFixture=()=>({account:{id:'a',version:1,initial_capital:'100.00'},cycles:[{id:'c',version:1}],trades:[{id:'x',version:1,final_net_pnl:'1.00',strategy_ids:['s1','s2'],mistake_tag_ids:['t']},{id:'y',version:1,final_net_pnl:'2.00'}],cash:[],strategies:[{id:'s1',name:'one'},{id:'s2',name:'two'}],tags:[{id:'t',name:'tag'}]});
+test('stable read ignores row/link order but detects changed values and links with unchanged versions',async()=>{
+ const first=snapshotFixture(),second=structuredClone(first);
+ second.trades.reverse();second.trades[1].strategy_ids.reverse();
+ assert.equal(workspaceSignature(first),workspaceSignature(second));
+ second.trades[1].strategy_ids=['s2'];assert.notEqual(workspaceSignature(first),workspaceSignature(second));
+ let reads=0;const states=[first,second,structuredClone(second)];
+ assert.deepEqual(await readStableWorkspace(async()=>states[reads++]),second);assert.equal(reads,3);
+});
+test('persistent changes and duplicate pagination fail closed after bounded reads',async()=>{
+ let reads=0;
+ await assert.rejects(()=>readStableWorkspace(async()=>{const ws=snapshotFixture();ws.trades[0].version=++reads;return ws;}),SnapshotChangedError);
+ assert.equal(reads,3);
+ const bad=snapshotFixture();bad.trades.push({...bad.trades[0]});
+ assert.throws(()=>workspaceSignature(bad),SnapshotChangedError);
+ await assert.rejects(()=>readStableWorkspace(async()=>bad),SnapshotChangedError);
+});
+test('report detects ordinary financial, strategy, stop and image metadata changes',()=>{
+ const ws=snapshotFixture(),detail={x:{stops:[{id:'stop',version:1,stop_price:1}],images:[{id:'image',storage_path:'a/x/entry/1.png'}]},y:{stops:[],images:[]}};
+ assert.doesNotThrow(()=>assertReportSnapshot(ws,structuredClone(ws),detail,structuredClone(detail)));
+ for(const field of ['final_net_pnl','strategy_ids']){
+  const next=structuredClone(ws);next.trades[0][field]=field==='final_net_pnl'?'9.99':[];
+  assert.throws(()=>assertReportSnapshot(ws,next,detail,detail),SnapshotChangedError);
+ }
+ for(const field of ['stops','images']){
+  const next=structuredClone(detail);next.x[field]=[];
+  assert.throws(()=>assertReportSnapshot(ws,ws,detail,next),SnapshotChangedError);
+ }
+});
+test('trade RPC compares both expected row version and original strategy links; new entries expect no links',()=>{
+ const original={id:'x',version:7,strategy_ids:['s1','s2']};
+ assert.deepEqual(strategySaveArgs({final_net_pnl:'1.00'},original,['s2'],'x'),{p_trade_id:'x',p_expected_version:7,p_expected_strategy_ids:['s1','s2'],p_payload:{final_net_pnl:'1.00'},p_strategy_ids:['s2']});
+ assert.deepEqual(strategySaveArgs({},null,[],'new').p_expected_strategy_ids,[]);
+ assert.throws(()=>strategySaveArgs({}, {version:7},[],'x'),SnapshotChangedError);
+});

@@ -3,6 +3,7 @@ import { projectKey, projectUrl } from './config.js';
 import { normalizeQueuedTrade } from './offline.js';
 import { assertFinancialWorkspace,usdCents } from './metrics.js';
 import {financialColumns} from './financial-wire.js';
+import {readStableWorkspace,strategySaveArgs} from './snapshot.js';
 
 // Capture callback intent before the SDK consumes and clears URL fragments.
 const callbackUrl = new URL(location.href);
@@ -31,7 +32,7 @@ export async function list(table, configure, columns = '*') {
   }
 }
 
-export async function readWorkspace() {
+async function readWorkspaceOnce() {
   const accounts = unwrap(await client.from('accounts').select(financialColumns.accounts)
     .is('deleted_at', null).order('is_default', { ascending: false }).order('created_at').limit(1));
   const account = accounts[0];
@@ -48,6 +49,10 @@ export async function readWorkspace() {
     ...trade, strategy_ids: (trade_strategies ?? []).map(link => link.strategy_id),
     mistake_tag_ids: (trade_mistake_tags ?? []).map(link => link.tag_id),
   })), cash, strategies, tags };
+  return workspace;
+}
+export async function readWorkspace(){
+  const workspace=await readStableWorkspace(readWorkspaceOnce);
   assertFinancialWorkspace(workspace);
   return workspace;
 }
@@ -66,12 +71,7 @@ export function writeTrade(payload, original) {
 
 // Trade fields and strategy associations are committed in one database transaction.
 export async function writeTradeWithStrategies(payload, original, strategyIds, tradeId = original?.id ?? crypto.randomUUID()) {
-  return unwrap(await client.rpc('save_trade_with_strategies', {
-    p_trade_id: tradeId,
-    p_expected_version: original?.version ?? null,
-    p_payload: payload,
-    p_strategy_ids: strategyIds,
-  }));
+  return unwrap(await client.rpc('save_trade_with_strategies',strategySaveArgs(payload,original,strategyIds,tradeId)));
 }
 
 export function writeCash(payload, original) {
@@ -106,8 +106,7 @@ export async function writeQueuedTrade(userId, entry) {
   usdCents(normalized.payload.final_net_pnl);
   if(normalized.payload.initial_risk_amount!=null)usdCents(normalized.payload.initial_risk_amount);
   const { error } = await client.rpc('save_trade_with_strategies', {
-    p_trade_id: normalized.id, p_expected_version: null, p_payload: normalized.payload,
-    p_strategy_ids: normalized.strategyIds,
+    ...strategySaveArgs(normalized.payload,null,normalized.strategyIds,normalized.id),
   });
   if (!error) return;
   // Another tab may have inserted this UUID, or the original response may have been lost.

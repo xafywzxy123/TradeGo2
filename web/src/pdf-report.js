@@ -1,8 +1,8 @@
 import { PDFDocument, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import fontUrl from '@expo-google-fonts/noto-sans-sc/400Regular/NotoSansSC_400Regular.ttf?url';
-import { client, unwrap, readStopHistory } from './data.js';
-import { imageStage, readImages, stages } from './images.js';
+import { client, unwrap } from './data.js';
+import { imageStage, stages } from './images.js';
 import { money, serverInput, tradeSequence, fromCents } from './metrics.js';
 import {chronologyStats,chronologyReason,percentText,streakText} from './chronology.js';
 import { stopTimeline } from './stop-history.js';
@@ -31,7 +31,7 @@ async function toJpeg(blob) {
   }
 }
 
-export async function makePdf({ label, trades, rows, capital = null, strategies = [], tags = [], selectedStages, progress }) {
+export async function makePdf({ label, trades, rows, capital = null, strategies = [], tags = [], selectedStages, details, progress }) {
   const response = await fetch(fontUrl);
   if (!response.ok) throw new Error('无法加载 PDF 中文字体。');
   const pdf = await PDFDocument.create();
@@ -234,7 +234,9 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
     line('开仓价 '+(row.open_price??'—')+' · 平仓价 '+(row.close_price??'—')+' · 仓位 '+(row.quantity??'—')+' '+(row.quantity_unit??''));
     line('初始风险 '+optionalMoney(row.initial_risk_amount)+' · R '+(row.r_multiple==null?'—':Number(row.r_multiple).toFixed(2))+' · 初始止损 '+(row.initial_stop_price??'—'));
     line('最终止损 '+(row.final_stop_price??'—'));
-    const history=stopTimeline(await readStopHistory(trade.id),trade.initial_stop_price);
+    const captured=details?.[trade.id];
+    if(!captured)throw Error('缺少本次报告附件快照。');
+    const history=stopTimeline(captured.stops,trade.initial_stop_price);
     if(history.length){
       ensure(32);line('移动止损历史',11,accent);
       for(const h of history)line(serverInput(h.moved_at).replace('T',' ')+' · '+(h.previous??'未记录')+' → '+h.stop_price+(h.note?' · '+h.note:''),10,ink,8);
@@ -246,7 +248,7 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
     if(row.mistake_tag_names?.length)line('错误标签：'+row.mistake_tag_names.join('、'));
     if(selectedStages.length){
       progress?.(index+1,trades.length);
-      const images=await readImages(trade.id);
+      const images=captured.images;
       for(const image of images.filter(item=>selectedStages.includes(imageStage(item)))){
         try{
           const blob=unwrap(await client.storage.from('trade-images').download(image.storage_path));

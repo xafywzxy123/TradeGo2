@@ -27,6 +27,7 @@ const reportWrites = [];
 const imageFixtures=[];
 let imageFixtureBytes=null;
 let reportRevision='report.pdf';
+let onReportStopRead=null;
 let cleanupEnabled=false, cleanupJobs=[];
 let cleanupLockRequests=0;
 let archiveRequests=0;
@@ -125,7 +126,8 @@ try {
       return route.fulfill({status:404,json:{message:'Report not found'}});
     }
     if (url.pathname.endsWith('/rpc/save_trade_with_strategies')) {
-      const {p_trade_id:id,p_payload:payload,p_strategy_ids:ids,p_expected_version:version} = request.postDataJSON();
+      const {p_trade_id:id,p_payload:payload,p_strategy_ids:ids,p_expected_version:version,p_expected_strategy_ids:expected} = request.postDataJSON();
+      assert.deepEqual(expected,[],'new queued trade must use the guarded RPC');
       assert.equal(version,null);
       assert.equal(Object.hasOwn(payload,'strategy_id'),false);
       assert.ok(Array.isArray(ids));
@@ -139,7 +141,10 @@ try {
     if(url.pathname.endsWith('/trade_stop_history')){
       const tradeId=url.searchParams.get('trade_id')?.slice(3);
       const key=url.searchParams.get('id')?.slice(3);
-      if(request.method()==='GET')return send([...stops.values()].filter(row=>!tradeId||row.trade_id===tradeId));
+      if(request.method()==='GET'){
+        if(onReportStopRead){const run=onReportStopRead;onReportStopRead=null;run();}
+        return send([...stops.values()].filter(row=>!tradeId||row.trade_id===tradeId));
+      }
       if(request.method()==='POST'){
         const payload=request.postDataJSON();
         const row={...payload,id:'history-'+(stops.size+1),version:1,created_at:new Date().toISOString()};
@@ -606,6 +611,14 @@ try {
   assert.ok(pdfText(all.path).includes('交易3笔·净盈亏$30.00'));
   assert.equal(reportWrites.length,0);
   await scope.selectOption('cycle');
+  const beforeConcurrentPnl=modern.final_net_pnl;
+  onReportStopRead=()=>{modern.final_net_pnl=Number(beforeConcurrentPnl)+1;};
+  await reportForm.getByRole('button',{name:'生成并下载'}).click();
+  await reportForm.getByText('生成期间云端数据已变化，请重新生成 PDF。',{exact:true}).waitFor();
+  assert.equal(reportWrites.length,0,'changed dataset must not overwrite cloud report');
+  assert.equal(await reportForm.locator('#pdf-ready').isVisible(),false);
+  modern.final_net_pnl=beforeConcurrentPnl;
+  console.log('PASS: changed financial snapshot aborts PDF before cloud upload');
   const firstPdf = await download();
   const pdf = await PDFDocument.load(firstPdf.bytes);
   assert.ok(pdf.getPageCount()>0);

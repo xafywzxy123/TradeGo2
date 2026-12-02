@@ -7,7 +7,8 @@ import { stopTimeline, stopPayload } from './stop-history.js';
 import { disciplineFields, reviewTextFields, reviewPayload, reviewStatusLabel, reviewBreakdown } from './review.js';
 import { offlineStore, syncQueuedTrades, assertCycleSealReady } from './offline.js';
 import { bindPwaControls, pwaControls, checkAppUpdate } from './install.js';
-import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport, cycleReportRevision, assertReportRevision, samePdfBytes, previewPdf, sharePdf } from './reports.js';
+import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport, cycleReportRevision, assertReportRevision, samePdfBytes, previewPdf, sharePdf, readReportDetails, verifyReportSnapshot } from './reports.js';
+import {SnapshotChangedError} from './snapshot.js';
 import { calendarDays, groupTrades, shiftMonth, strategyBreakdown, strategyIdsOf, symbolBreakdown, tradeDay, tradeStatistics } from './analytics.js';
 import { imageStage, readImages, signImages, stages, uploadImage, validateImage } from './images.js';
 import { client, readStopHistory, writeStopHistory, deleteStopHistory, readTradeTags, readWorkspace, recoveryLanding, redirectTo, emailChangeLanding, emailChangeRedirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade, writeTradeWithStrategies, writeQueuedTrade } from './data.js';
@@ -190,7 +191,7 @@ async function refresh() {
     }catch{/* Older API/network: read-only preview remains, never enable deletion. */}
   } catch (error) {
     if (version !== loadVersion || state.user?.id !== userId) return;
-    if(error instanceof FinancialDataError)throw error;
+    if(error instanceof FinancialDataError||error instanceof SnapshotChangedError)throw error;
     const snapshot = store.snapshot();
     if (!snapshot) throw error;
     workspace = { ...snapshot, trades: [], cash: [], tags: [] };
@@ -232,7 +233,7 @@ function renderOffline(workspace, entries) {
 }
 
 function workspaceError(error) {
-  if(error instanceof FinancialDataError){state.workspace=null;if(dialog.open)dialog.close();}
+  if(error instanceof FinancialDataError||error instanceof SnapshotChangedError){state.workspace=null;if(dialog.open)dialog.close();}
   if (state.workspace) {
     notice(root, navigator.onLine ? (error.message || '同步失败，请重试。') : '当前离线，暂时无法同步交易。', true);
     return;
@@ -865,6 +866,11 @@ function bindReports(cycle) {
       const trades = reportTrades(workspace, scope, cycle?.id, start, end);
       if (!trades.length) throw new Error('该范围没有可导出的交易。');
       const rows = exportRows(trades, workspace);
+      const selectedStages=values.getAll('stages');
+      const details=await readReportDetails(trades,selectedStages);
+      if(!stillHere())return;
+      await verifyReportSnapshot(workspace,trades,selectedStages,details);
+      if(!stillHere())return;
       const filename = 'TradeGo-' + (scope === 'cycle' ? 'cycle-' + cycle.cycle_number : scope === 'date' ? start + '_' + end : 'all');
       notice(form, '正在生成 PDF…');
       const label = scope === 'cycle' ? title(cycle) : scope === 'date' ? start + ' 至 ' + end : '全部周期';
@@ -879,9 +885,11 @@ function bindReports(cycle) {
         ending: Number(freshCycle.ending_capital ?? curves(freshCycle.initial_capital, trades, workspace.cash.filter(c => c.cycle_id === cycle.id)).at(-1).equity),
         archived: freshCycle.status === 'archived',
       } : null;
-      const { file, skipped } = await makePdf({ label, trades, rows, capital, strategies: workspace.strategies, tags: workspace.tags, selectedStages:values.getAll('stages'),
+      const { file, skipped } = await makePdf({ label, trades, rows, capital, strategies: workspace.strategies, tags: workspace.tags, selectedStages, details,
         progress: (current,total) => notice(form, '正在处理交易截图 ' + current + '/' + total + '…'),
       });
+      if(!stillHere())return;
+      await verifyReportSnapshot(workspace,trades,selectedStages,details);
       if(!stillHere())return;
       if(revision)await assertReportRevision(cycle.id,revision);
       let saved = false;
@@ -899,6 +907,13 @@ function bindReports(cycle) {
       }
       if(!stillHere())return;
       if(revision)await assertReportRevision(cycle.id,revision);
+      // If a concurrent edit raced the cloud write, do not present it as a verified
+      // current report. Storage upsert is not atomic with the data read checks.
+      if(uploaded){
+        try{await verifyReportSnapshot(workspace,trades,selectedStages,details);}
+        catch{if(stillHere())notice(form,'上传期间数据变化或校验失败，云端报告可能已过时，请重新生成。',true);return;}
+      }
+      if(!stillHere())return;
       showFile(file,filename+'.pdf','本次生成');
       downloadFile(file, filename + '.pdf');
       if (saved) notice(form, '已更新本周期最新 PDF。');
@@ -912,7 +927,7 @@ function bindReports(cycle) {
     load.disabled=true;
     try{
       const file=await readCycleReport(userId,cycle.id);
-      if(stillHere()){showFile(file,'TradeGo-cycle-'+cycle.cycle_number+'.pdf','云端最新报告');notice(form,'已载入本周期最新 PDF。');}
+      if(stillHere()){showFile(file,'TradeGo-cycle-'+cycle.cycle_number+'.pdf','云端最近生成报告（可能与当前数据不同）');notice(form,'已载入本周期最新 PDF。');}
     }catch{if(stillHere())notice(form,'无法载入云端报告，请先生成报告。',true);}
     finally{load.disabled=false;}
   };
@@ -922,7 +937,7 @@ function bindReports(cycle) {
     try {
       const file=await readCycleReport(userId,cycle.id);
       if(!stillHere())return;
-      showFile(file,'TradeGo-cycle-'+cycle.cycle_number+'.pdf','云端最新报告');
+      showFile(file,'TradeGo-cycle-'+cycle.cycle_number+'.pdf','云端最近生成报告（可能与当前数据不同）');
       downloadFile(file, 'TradeGo-cycle-' + cycle.cycle_number + '.pdf');
       notice(form, '已下载本周期最新 PDF。');
     } catch (error) {

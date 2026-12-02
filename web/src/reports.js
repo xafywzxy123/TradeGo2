@@ -1,5 +1,7 @@
 import { strategyNamesOf, tradeDay } from './analytics.js';
-import { client, unwrap } from './data.js';
+import { client, unwrap, readStopHistory, readWorkspace } from './data.js';
+import {readImages,imageStage} from './images.js';
+import {assertReportSnapshot,reportDetailsSignature} from './snapshot.js';
 import { serverInput } from './metrics.js';
 
 export function reportTrades(workspace, scope, cycleId, start, end) {
@@ -14,6 +16,22 @@ export function reportTrades(workspace, scope, cycleId, start, end) {
   });
 }
 
+// Capture attachment metadata and stop history once; the renderer must not
+// silently fetch another version of these rows halfway through a report.
+export async function readReportDetails(trades,selectedStages){
+ const details=Object.create(null);
+ for(const trade of trades){
+  const [stops,images]=await Promise.all([readStopHistory(trade.id),selectedStages.length?readImages(trade.id):[]]);
+  details[trade.id]={stops,images:images.filter(image=>selectedStages.includes(imageStage(image)))};
+ }
+ reportDetailsSignature(details);
+ return details;
+}
+export async function verifyReportSnapshot(workspace,trades,selectedStages,details){
+ const currentDetails=await readReportDetails(trades,selectedStages);
+ const currentWorkspace=await readWorkspace();
+ assertReportSnapshot(workspace,currentWorkspace,details,currentDetails);
+}
 export function exportRows(trades, workspace) {
   const cycles = new Map(workspace.cycles.map(c => [c.id, c.name || '周期 ' + c.cycle_number]));
   return trades.map(t => ({

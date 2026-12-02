@@ -20,6 +20,13 @@ export async function verifyPostCandidate({admin,make,key,ok,login,fixtures,clie
  const before=ok(await b.from('trades').select('version,r_multiple').eq('id',tradeId).single(),'other device read');
  assert.equal(Number(before.r_multiple),4);
  ok(await b.rpc('save_trade_with_strategies',{p_trade_id:tradeId,p_expected_version:before.version,p_expected_strategy_ids:[strategy.id],p_strategy_ids:[strategy.id],p_payload:{review_notes:'compat new RPC'}}),'new RPC edit');
+ const fresh=ok(await a.from('trades').select('version,final_net_pnl,review_notes').eq('id',tradeId).single(),'fresh version');
+ const conflict=await a.rpc('save_trade_with_strategies',{p_trade_id:tradeId,p_expected_version:fresh.version,p_expected_strategy_ids:[],p_strategy_ids:[],p_payload:{final_net_pnl:999}});
+ assert(conflict.error,'stale strategy list accepted despite matching trade version');
+ assert.match(conflict.error.message,/策略关联/);
+ assert.deepEqual(ok(await b.from('trades').select('version,final_net_pnl,review_notes').eq('id',tradeId).single(),'read after stale strategy conflict'),fresh);
+ assert.equal(ok(await b.from('trade_strategies').select('strategy_id').eq('trade_id',tradeId),'preserved links')[0].strategy_id,strategy.id);
+ console.log('PASS: matching trade version with stale strategy list rejects entire update atomically');
  ok(await a.from('trade_mistake_tags').insert({trade_id:tradeId,tag_id:tags[0].id}),'tag link');
  ok(await a.from('trade_stop_history').insert({trade_id:tradeId,moved_at:'2026-12-01T01:00:00Z',stop_price:2500}),'stop');
  const cash=ok(await a.from('cash_transactions').insert({account_id:account.id,cycle_id:cycleId,type:'deposit',amount:5}).select('id,version').single(),'cash deposit');
