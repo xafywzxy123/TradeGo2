@@ -110,6 +110,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/cleanup-phase-c-regression.sql
           psql -X -v ON_ERROR_STOP=1 --single-transaction -f "$phase_d"
           psql -X -v ON_ERROR_STOP=1 -f supabase/ops/hold-health-check.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/hold-monitoring-regression.sql
           echo "PASS: all formal migrations replayed through SQL-only Cron; HOLD read-only assertion"
           test "$(psql -XAt -v ON_ERROR_STOP=1 -c 'select enabled from tradego_session_api.cleanup_control where singleton')" = f
           # Enable only in this disposable runner.
