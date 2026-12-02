@@ -213,3 +213,42 @@ dialog{border-radius:16px;background:#1b2028}.dialog-actions{position:sticky;bot
 }
 
 #new-trade-images .image-grid figcaption{display:grid;gap:6px}#new-trade-images .image-grid select,#new-trade-images .image-grid button{width:100%;min-width:0}#new-trade-images [data-new-status]:empty{display:none}#new-trade-images .image-controls{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+
+/* 45.6.1: preserve the confirmed dark palette and reference-led metric hierarchy.
+   Real values only; no dummy price charts, membership badges or new navigation. */
+.metric-evidence{display:flex;justify-content:space-between;align-items:center;gap:5px;min-width:0;color:var(--muted)}
+.metric-evidence small{font-size:11px;line-height:1.3;overflow-wrap:anywhere;min-width:0}
+.win-ring{flex:0 0 25px;aspect-ratio:1;border-radius:50%;background:conic-gradient(var(--mint) var(--win-fill),#2b3b52 0);position:relative}
+.win-ring::after{content:'';position:absolute;inset:5px;border-radius:50%;background:#172235}
+.trade-metrics .metric:nth-child(1){background:linear-gradient(145deg,#172d34,#131e2b);border-color:#35535d}
+.trade-metrics .metric:nth-child(2){background:linear-gradient(145deg,#172943,#121b2a);border-color:#344963}
+.trade-metrics .metric:nth-child(3){background:linear-gradient(145deg,#26303b,#171e2c);border-color:#46536a}
+.trade-metrics .metric:nth-child(4){background:linear-gradient(145deg,#30204e,#171b30);border-color:#533982}
+.trade-metrics .metric-icon,.analysis-kpis .metric-icon{color:#8db9ff}
+.trade-metrics .metric:nth-child(4) .metric-icon,.analysis-kpis .metric:nth-child(3) .metric-icon{color:#b18aff}
+.trade-metrics .metric:nth-child(3) .metric-icon,.analysis-kpis .metric:nth-child(2) .metric-icon{color:var(--gold)}
+.chronology-metrics{grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}
+.chronology-metrics .metric{background:var(--panel);border-color:var(--border);padding:10px;min-height:76px}
+.chronology-metrics .metric strong{font-size:clamp(15px,1.8vw,22px);overflow-wrap:anywhere}
+.pending-card{border-left:3px solid var(--gold)}
+.pending-explanation{font-size:12px;line-height:1.55}
+#new-trade-images .new-image-fields{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+#new-trade-images .new-image-file{min-width:0}
+#new-trade-images input[type=file]{max-width:100%;min-width:0;font-size:12px}
+#new-trade-images input[type=file]::file-selector-button{border:1px solid #344963;border-radius:7px;background:#203b61;color:#edf2fa;padding:7px;margin-right:4px;cursor:pointer}
+#new-trade-images .new-image-empty{border:1px dashed var(--border);border-radius:9px;text-align:center;padding:16px;margin:12px 0;font-size:12px}
+#new-trade-images .image-grid{grid-template-columns:repeat(auto-fill,minmax(min(100%,140px),1fr));gap:8px}
+#new-trade-images .image-grid figcaption button,#new-trade-images .image-grid figcaption select{min-height:36px}
+#new-trade-images .image-controls button{min-height:38px}
+@media(max-width:767px){
+ .chronology-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .metric-evidence small{font-size:10px}.win-ring{flex-basis:22px}.win-ring::after{inset:4px}
+ .trade-table .trade-row{border-radius:12px;background:linear-gradient(125deg,#182335,#141e2e)}
+ .trade-table .trade-pnl{font-weight:750;font-variant-numeric:tabular-nums}
+ #new-trade-images .image-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #new-trade-images .image-grid figure{min-width:0}
+}
+@media(max-width:360px){
+ .analysis-kpis .metric-evidence{gap:3px}
+ #new-trade-images .new-image-fields{grid-template-columns:minmax(0,1fr)}
+}

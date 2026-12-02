@@ -472,6 +472,12 @@ try {
     await page.getByRole('button',{name:'首页',exact:true}).click();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'dashboard overflow at '+width);
     await checkFloatingClearance(width);
+    const core=page.locator('.core-metrics');
+    assert.equal(await core.locator('.metric').count(),4);
+    assert.equal(await core.locator('.win-ring').count(),1);
+    assert.match(await core.locator('.metric-evidence').innerText(),/^\d+ \/ \d+ 笔盈利$/);
+    const cols=await core.evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length);
+    assert.equal(cols,width<901?2:4,'dashboard metric columns at '+width);
     if(width===820)await page.screenshot({path:'ui-screenshots/tablet-dashboard.png',fullPage:true});
     if(width===1280)await page.screenshot({path:'ui-screenshots/desktop-dashboard.png',fullPage:true});
     await page.getByRole('button',{name:'交易记录',exact:true}).first().click();
@@ -480,6 +486,9 @@ try {
     if(width===1280){await page.locator('[data-trade="'+modern.id+'"]').click();await page.locator('#side-detail').waitFor();await checkFloatingClearance(width);await page.screenshot({path:'ui-screenshots/desktop-trades.png',fullPage:true});}
     await page.getByRole('button',{name:'分析',exact:true}).click();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'analytics overflow at '+width);
+    assert.equal(await page.locator('.analysis-kpis .win-ring').count(),1);
+    assert.equal(await page.locator('.chronology-metrics').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length),width<768?2:3);
+    assert.ok(await page.locator('#analysis-behavior').evaluate(e=>Boolean(e.compareDocumentPosition(document.querySelector('#sequence-quality'))&Node.DOCUMENT_POSITION_FOLLOWING)),'keep original behavior section before candidate supplement');
     if(width===820)await page.screenshot({path:'ui-screenshots/tablet-analytics.png',fullPage:true});
     if(width===1280)await page.screenshot({path:'ui-screenshots/desktop-analytics.png',fullPage:true});
     await page.getByRole('button',{name:'日历',exact:true}).click();
@@ -864,6 +873,14 @@ try {
   await selection.locator('[data-new-files]').setInputFiles([uploadFixture(13),uploadFixture(14)]);
   await selection.getByRole('button',{name:'移除',exact:true}).last().click();
   await selection.getByText('14 张 · 2/2',{exact:true}).waitFor();
+  await page.screenshot({path:'ui-screenshots/mobile-new-trade-attachments.png',fullPage:true});
+  for(const width of [320,390,820,1280]){
+    await page.setViewportSize({width,height:844});
+    assert.ok(await selection.evaluate(e=>e.scrollWidth<=e.clientWidth+1),'attachment picker overflow at '+width);
+    assert.equal(await selection.locator('[data-new-count]').innerText(),'14 张 · 2/2');
+    if(width===820)await page.screenshot({path:'ui-screenshots/tablet-new-trade-attachments.png',fullPage:true});
+  }
+  await page.setViewportSize({width:390,height:844});
   failQueuedImageMetadata=true;
   const insertBefore=insertRequests;
   await page.getByRole('button',{name:'保存交易',exact:true}).click();

@@ -232,9 +232,9 @@ async function refresh() {
 
 function renderPending(entries) {
   if (!entries.length) return '';
-  return `<section class="card"><div class="section-head"><h2>${entries.some(e=>e.attachmentOnly)?'待同步交易与截图':'待同步交易'}</h2>
+  return `<section class="card pending-card"><div class="section-head"><h2>${entries.some(e=>e.attachmentOnly)?'待同步交易与截图':'待同步交易'}</h2>
     <button id="retry-sync" ${navigator.onLine ? '' : 'disabled'}>重试同步</button></div>
-    <ul class="catalog">${entries.map(entry => `<li><div><strong>${html(entry.payload.symbol_code)} · ${entry.attachmentOnly?'补充截图':money(entry.payload.final_net_pnl)}</strong>
+    <p class="muted pending-explanation">保存在本机 · 云端统计仅以已确认记录为准；截图任务未完成不代表交易尚未保存。</p><ul class="catalog">${entries.map(entry => `<li><div><strong>${html(entry.payload.symbol_code)} · ${entry.attachmentOnly?'补充截图':money(entry.payload.final_net_pnl)}</strong>
       <p class="muted">${entry.attachmentIds?.length?'含 '+entry.attachmentIds.length+' 张截图 · ':''}${html(syncErrors.get(entry.id) || dateText(entry.queuedAt) + ' · 待同步')}</p></div></li>`).join('')}</ul></section>`;
 }
 
@@ -268,8 +268,17 @@ const resultName = n => Number(n)>0?'盈利':Number(n)<0?'亏损':'保本';
 const symbolMark = code => ({XAUUSD:'Au',BTCUSD:'₿',ETHUSD:'◆'})[code]??'•';
 const pfText = n => n==null?'—':n===Infinity?'∞':n.toFixed(2);
 const rateText = n => n==null?'—':(100*n).toFixed(1)+'%';
+// Actual win count and rate drive the ring; never decorate with fabricated trends.
+function winEvidence(stats,count){
+  return {caption:stats.wins+' / '+count+' 笔盈利',progress:stats.winRate};
+}
 function metricCards(rows,extra='') {
-  return '<div class="metrics '+extra+'">'+rows.map(([label,value,tone='',icon=''])=>`<section class="card metric ${tone}"><span>${icon?'<i class="metric-icon" aria-hidden="true">'+icon+'</i>':''}${label}</span><strong>${value}</strong></section>`).join('')+'</div>';
+  return '<div class="metrics '+extra+'">'+rows.map(([label,value,tone='',icon='',evidence=null])=>{
+    const rate=evidence?.progress;
+    const valid=typeof rate==='number'&&Number.isFinite(rate)&&rate>=0&&rate<=1;
+    const detail=evidence?'<div class="metric-evidence"><small>'+html(evidence.caption)+'</small>'+(valid?'<i class="win-ring" aria-hidden="true" style="--win-fill:'+(rate*100)+'%"></i>':'')+'</div>':'';
+    return `<section class="card metric ${tone}"><span>${icon?'<i class="metric-icon" aria-hidden="true">'+icon+'</i>':''}${label}</span><strong>${value}</strong>${detail}</section>`;
+  }).join('')+'</div>';
 }
 function renderDistribution(trades) {
   const counts=symbols.map(code=>trades.filter(t=>t.symbol_code===code).length);
@@ -346,7 +355,7 @@ function render() {
     </div></div><p role="status"></p>
     ${renderPending(entries)}
     ${state.page==='overview'?renderDashboard(cycle,account,live,flows,points,metric,dashRows):''}
-    ${state.page==='trades'?renderTradeFilters()+metricCards([['总交易笔数',filtered.length],['总净盈亏',money(filteredStats.net),pnlTone(filteredStats.net)],['胜率',rateText(filteredStats.winRate)],['PF',pfText(filteredStats.profitFactor)]],'trade-metrics'):''}
+    ${state.page==='trades'?renderTradeFilters()+metricCards([['总交易笔数',filtered.length,'','▥'],['总净盈亏',money(filteredStats.net),pnlTone(filteredStats.net),'↗'],['胜率',rateText(filteredStats.winRate),'','◉',winEvidence(filteredStats,filtered.length)],['PF',pfText(filteredStats.profitFactor),'','∑']],'trade-metrics'):''}
     ${state.page === 'funds' ? renderFunds(cycle, account, flows, points, cycles, live) :
     state.page === 'library' ? renderLibrary(strategies, tags, trades.filter(t=>!t.deleted_at)) :
     state.page === 'analytics' ? renderAnalytics(analysisTrades, strategies, tags, equityCycles, equityCycle, equityRows, trades.filter(t=>t.cycle_id===equityCycle?.id&&!t.deleted_at&&!t.closed_at),state.analysisScope==='cycle'&&!state.analyticsSymbol&&!state.analyticsDirection&&!state.analysisStrategies.length?cycle:null) :
@@ -628,7 +637,7 @@ function renderDashboard(cycle,account,live,flows,points,metric,rows){
  return `<section class="card capital-hero"><div class="section-head"><h2>账户资金 · USD</h2><span class="muted">${cycle?.status==='archived'?'已封存':'所选周期'}</span></div>
  <div class="capital-main"><div><span class="muted">当前权益</span><strong class="capital-total">${money(equity)}</strong></div><div class="capital-spark">${!undated.length&&points.length>1?sparkline(points.map(p=>p.equity)):'<span class="muted">'+(undated.length?'存在未填平仓时间的交易':'暂无走势')+'</span>'}</div></div>
  <div class="capital-meta"><div><span>周期初始资金</span><strong>${money(initial)}</strong></div><div><span>累计净盈亏</span><strong class="${pnlTone(metric.net)}">${money(metric.net)} ${rate==null?'':`<small>${rate>0?'+':''}${rate.toFixed(2)}%</small>`}</strong></div></div></section>
- ${metricCards([['胜率',rateText(metric.winRate),'','◉'],['PF',pfText(metric.profitFactor),'','∑'],['最大回撤',live.length?money(metric.drawdown):'—',metric.drawdown>0?'negative':'','↘'],['交易笔数',live.length,'','▥']],'core-metrics')}
+ ${metricCards([['胜率',rateText(metric.winRate),'','◉',winEvidence(metric,live.length)],['PF',pfText(metric.profitFactor),'','∑'],['最大回撤',live.length?money(metric.drawdown):'—',metric.drawdown>0?'negative':'','↘'],['交易笔数',live.length,'','▥']],'core-metrics')}
  ${chronological.reason&&live.length?'<p class="muted chart-note">最大回撤金额为记录顺序估算：'+html(chronologyReason(chronological.reason))+'，并非已确认的真实平仓顺序。</p>':''}
  <div class="dashboard-trend-layout"><div class="dashboard-trends">
  <section class="card chart trend-panel"><div class="section-head"><h2>累计净盈亏曲线</h2><div class="range-tabs" aria-label="曲线日期范围">${rangeButtons}</div></div>
@@ -702,7 +711,7 @@ function renderAnalytics(trades,strategies,tags,equityCycles,equityCycle,equityR
  const filters='<section class="card analysis-filters"><div class="filters"><label>统计范围<select id="analysis-scope">'+Object.entries({cycle:'当前周期',all:'全部周期',date:'自定义日期'}).map(([id,label])=>'<option value="'+id+'" '+(state.analysisScope===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label><label>品种<select id="analysis-symbol"><option value="">全部品种</option>'+symbols.map(code=>'<option '+(code===state.analyticsSymbol?'selected':'')+'>'+code+'</option>').join('')+'</select></label><label>方向<select id="analysis-direction"><option value="">全部方向</option><option value="long" '+(state.analysisDirection==='long'?'selected':'')+'>做多</option><option value="short" '+(state.analysisDirection==='short'?'selected':'')+'>做空</option></select></label></div>'+
  (state.analysisScope==='date'?'<div class="fields analysis-dates"><label>开始日期 · UTC+2<input type="date" id="analysis-from" value="'+html(state.analysisFrom)+'"></label><label>结束日期 · UTC+2<input type="date" id="analysis-to" value="'+html(state.analysisTo)+'"></label></div><p class="muted chart-note">'+(state.analysisFrom&&state.analysisTo&&state.analysisFrom>state.analysisTo?'开始日期晚于结束日期，请调整。':'按平仓日期筛选；未填写日期表示不限制该端。')+'</p>':'')+
  '<details id="analysis-strategies"><summary>策略筛选 · '+(state.analysisStrategies.length?'已选 '+state.analysisStrategies.length+' 项':'全部策略')+'</summary><div class="tag-options">'+strategyFilters.map(s=>'<label class="check"><input type="checkbox" data-analysis-strategy value="'+html(s.id)+'" '+(state.analysisStrategies.includes(s.id)?'checked':'')+'>'+html(s.name)+(s.is_active===false?'（已停用）':'')+'</label>').join('')+'</div></details><button id="analysis-reset" class="text-link">重置筛选</button></section>';
- const cardMetrics=metricCards([['净盈亏 (USD)',money(summary.net),pnlTone(summary.net),'↗'],['胜率',rateText(summary.winRate),'','◉'],['PF',pfText(summary.profitFactor),'','∑'],['最大回撤 (USD)',trades.length?money(summary.drawdown):'—',summary.drawdown>0?'negative':'','↘'],['平均每笔盈亏',opt(summary.expectancy),pnlTone(summary.expectancy),'◎'],['平均 R 值',summary.meanR?.toFixed(2)??'—','','◇']],'analysis-kpis');
+ const cardMetrics=metricCards([['净盈亏 (USD)',money(summary.net),pnlTone(summary.net),'↗'],['胜率',rateText(summary.winRate),'','◉',winEvidence(summary,trades.length)],['PF',pfText(summary.profitFactor),'','∑'],['最大回撤 (USD)',trades.length?money(summary.drawdown):'—',summary.drawdown>0?'negative':'','↘'],['平均每笔盈亏',opt(summary.expectancy),pnlTone(summary.expectancy),'◎'],['平均 R 值',summary.meanR?.toFixed(2)??'—','','◇']],'analysis-kpis');
  const extra=metricCards([['总交易',trades.length],['平均盈利',opt(summary.averageWin),'positive'],['平均亏损',summary.averageLoss==null?'—':money(-summary.averageLoss),'negative'],['盈亏比',summary.payoffRatio==null?'—':summary.payoffRatio.toFixed(2)+':1']],'analysis-extra');
  const nav='<div class="analysis-jumps" aria-label="分析区域">'+[['analysis-overview','概览'],['analysis-symbols','品种分析'],['analysis-strategies-section','策略分析'],['analysis-behavior','交易行为']].map(([id,label])=>'<button data-analysis-jump="'+id+'">'+label+'</button>').join('')+'</div>';
  const period='<div class="range-tabs analysis-period-tabs">'+Object.entries({day:'按日',week:'按周',month:'按月',year:'按年'}).map(([id,label])=>'<button type="button" data-analysis-period="'+id+'" aria-pressed="'+(state.period===id)+'">'+label+'</button>').join('')+'</div>';
@@ -714,7 +723,7 @@ function renderAnalytics(trades,strategies,tags,equityCycles,equityCycle,equityR
  (rows?'<section id="analysis-group-detail" class="card"><h2>'+html(rows.key)+' 对应交易 · '+rows.count+' 笔</h2>'+renderTable(rows.trades,false)+'</section>':'')+
  '<div class="analysis-curve-grid"><section class="card"><h2>资金变化曲线</h2><p class="muted chart-note">按真实日期绘制周期资金：有平仓时间的交易及资金流水；不按品种／方向／策略过滤，不拼接不同周期本金。</p>'+(equityUndated.length?'<p class="muted chart-note">'+equityUndated.length+' 笔无平仓时间（净盈亏 '+money(tradeStatistics(equityUndated).net)+'）未纳入日期曲线，仍计入实际权益。</p>':'')+equityPicker+trendSvg(equityRows.slice(-90),'equity',{label:'实际资金变化曲线'})+'</section><section class="card"><h2>回撤曲线</h2><p class="muted chart-note">筛选交易累计净盈亏至历史峰值的回撤，各组期末值；不含存取款，缺平仓时间只计入原记录顺序估算；新顺序指标在时间不完整或同一时刻无法排序时不计算。</p>'+trendSvg(groups,'drawdown',{label:'分组期末回撤曲线'})+'</section></div></div>'+
  '<div class="analysis-details"><div id="analysis-symbols">'+renderDistribution(trades)+renderSymbolBreakdown(trades)+'</div><div id="analysis-strategies-section">'+rank+renderStrategyBreakdown(trades,strategies)+'</div></div>'+
- streakCard+'<section id="analysis-behavior" class="card"><h2>交易行为分析</h2>'+metricCards([['平均持仓时间',hold,'','◷'],['最佳交易',signed(b.best),pnlTone(b.best),'★'],['最差交易',signed(b.worst),pnlTone(b.worst),'!']],'behavior-kpis')+'<p class="muted chart-note">持仓时间仅统计有效开平仓时间：'+b.durationCount+' 笔。</p><h3>多空表现</h3><ul class="catalog">'+directionRows+'</ul></section>'+renderReviewBreakdown(trades,tags);
+ '<section id="analysis-behavior" class="card"><h2>交易行为分析</h2>'+metricCards([['平均持仓时间',hold,'','◷'],['最佳交易',signed(b.best),pnlTone(b.best),'★'],['最差交易',signed(b.worst),pnlTone(b.worst),'!']],'behavior-kpis')+'<p class="muted chart-note">持仓时间仅统计有效开平仓时间：'+b.durationCount+' 笔。</p><h3>多空表现</h3><ul class="catalog">'+directionRows+'</ul></section>'+streakCard+renderReviewBreakdown(trades,tags);
 }
 
 function renderReviewBreakdown(trades,tags) {

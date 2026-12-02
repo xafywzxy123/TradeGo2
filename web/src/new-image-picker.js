@@ -2,9 +2,9 @@ import {stages,validateImage} from './images.js';
 const pageSize=12;
 export const newImageFields=()=>`<section class="editor-section" id="new-trade-images"><h3>交易截图（选填）</h3>
  <p class="muted">不限张数，可分批添加；JPG、PNG、WebP，单张最多 5 MiB。保存交易后自动同步，未成功的截图保留在本机等待重试。</p>
- <div class="fields"><label>截图分类<select data-new-stage>${Object.entries(stages).map(([key,label])=>'<option value="'+key+'">'+label+'</option>').join('')}</select></label>
- <label>选择截图<input type="file" data-new-files accept="image/jpeg,image/png,image/webp" multiple></label></div>
- <p data-new-status role="status" aria-live="polite"></p><div class="image-grid" data-new-grid></div>
+ <div class="fields new-image-fields"><label>截图分类<select data-new-stage>${Object.entries(stages).map(([key,label])=>'<option value="'+key+'">'+label+'</option>').join('')}</select></label>
+ <label class="new-image-file">选择截图<input type="file" data-new-files accept="image/jpeg,image/png,image/webp" multiple></label></div>
+ <p data-new-status role="status" aria-live="polite"></p><div class="new-image-empty muted" data-new-empty>尚未选择截图，可在保存前预览和分类。</div><div class="image-grid" data-new-grid></div>
  <div class="image-controls"><button type="button" data-new-prev>上一页</button><span data-new-count></span><button type="button" data-new-next>下一页</button></div></section>`;
 export function bindNewImages(root){
  const items=[];let page=0;let locked=false;const urls=[];
@@ -13,6 +13,7 @@ export function bindNewImages(root){
  const release=()=>{for(const url of urls.splice(0))URL.revokeObjectURL(url);};
  const render=()=>{
   release();grid.replaceChildren();
+  root.querySelector('[data-new-empty]').hidden=items.length>0;
   const pages=Math.max(1,Math.ceil(items.length/pageSize));page=Math.min(page,pages-1);
   prev.disabled=locked||page===0;next.disabled=locked||page>=pages-1;
   input.disabled=stage.disabled=locked;
