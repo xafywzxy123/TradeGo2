@@ -112,3 +112,13 @@ test('workspace safety rejects an unsafe aggregate even if individual inputs fit
  assert.throws(()=>assertFinancialWorkspace(large),FinancialDataError);
  assert.equal(large.trades[0].final_net_pnl,'45035996273704.95');
 });
+
+import {financialColumns} from '../src/financial-wire.js';
+test('financial REST projections cast monetary columns before JSON parsing',()=>{
+ for(const [table,fields] of Object.entries({accounts:['initial_capital'],cycles:['initial_capital','ending_capital'],trades:['final_net_pnl','initial_risk_amount','r_multiple'],cash:['amount']})){
+  const cols=financialColumns[table].split(',');
+  assert.ok(!cols.includes('*'));
+  for(const field of fields){assert.ok(cols.includes(field+'::text'));assert.ok(!cols.includes(field));}
+  assert.equal(new Set(cols).size,cols.length);
+ }
+});

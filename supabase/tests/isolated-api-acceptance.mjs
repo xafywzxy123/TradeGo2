@@ -125,6 +125,7 @@ try{
    await import('./isolated-durable-cleanup.mjs').then(m=>m.verifyDurableCleanup({a,admin,other,anon,fixture:fixtures[0],account,payload,ok,make,key,login,clients}));
    await import('./isolated-cleanup-worker.mjs').then(m=>m.verifyCleanupWorker({a,admin,other,anon,fixture:fixtures[0],account,payload,ok}));
    await import('./isolated-post-candidate-compat.mjs').then(m=>m.verifyPostCandidate({admin,make,key,ok,login,fixtures,clients}));
+   await import('./isolated-financial-api.mjs').then(m=>m.verifyFinancialApi({admin,make,key,ok,login,fixtures,clients,other}));
  }
 }finally{
  for(const c of clients)await c.auth.signOut({scope:'local'});
