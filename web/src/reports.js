@@ -5,6 +5,7 @@ import {assertReportSnapshot,reportDetailsSignature} from './snapshot.js';
 import { serverInput } from './metrics.js';
 import {makeReportSource,reportSourceStatus} from './report-source.js';
 import {atomicCapture,assertSameAtomicCapture} from './atomic-workspace.js';
+import {reportObjectFingerprint,guardedReportWrite,withReportLock} from './report-publication.js';
 
 export function reportTrades(workspace, scope, cycleId, start, end) {
   return workspace.trades.filter(trade => {
@@ -87,11 +88,23 @@ const reportPath = (userId, cycleId, revision) => {
   return userId + '/' + cycleId + '/' + revision;
 };
 
-export async function saveCycleReport(userId, cycleId, file, revision) {
-  await assertReportRevision(cycleId,revision);
-  const result=unwrap(await reportBucket().upload(reportPath(userId,cycleId,revision),file,{contentType:'application/pdf',upsert:true,cacheControl:'0'}));
-  await assertReportRevision(cycleId,revision);
-  return result;
+export async function captureCycleReportVersion(userId,cycleId,revision){
+ await assertReportRevision(cycleId,revision);
+ const fingerprint=await reportObjectFingerprint(await reportBucket().download(reportPath(userId,cycleId,revision)));
+ await assertReportRevision(cycleId,revision);
+ return fingerprint;
+}
+export async function saveCycleReport(userId,cycleId,file,revision,baseline,verify){
+ return withReportLock(userId,cycleId,()=>guardedReportWrite({baseline,file,
+  readVersion:()=>captureCycleReportVersion(userId,cycleId,revision),
+  verify,
+  write:async({upsert})=>{
+   await assertReportRevision(cycleId,revision);
+   const result=unwrap(await reportBucket().upload(reportPath(userId,cycleId,revision),file,{contentType:'application/pdf',upsert,cacheControl:'0'}));
+   await assertReportRevision(cycleId,revision);
+   return result;
+  }
+ }));
 }
 export async function readCycleReport(userId,cycleId,revision){
   const target=revision??await cycleReportRevision(cycleId);

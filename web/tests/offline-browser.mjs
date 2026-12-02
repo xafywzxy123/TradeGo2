@@ -32,6 +32,7 @@ const uploadedImageObjects=new Map();
 let failQueuedImageMetadata=false;
 let reportRevision='report.pdf';
 let onReportStopRead=null;
+let replaceReportOnStopRead=null;
 let atomicEnabled=false,atomicReads=0,atomicDetailReads=0,legacyDetailReads=0;
 let afterAtomicDetailRead=null;
 let cleanupEnabled=false, cleanupJobs=[];
@@ -154,7 +155,7 @@ try {
     if (url.pathname.includes('/storage/v1/object/') && url.pathname.includes('/trade-reports/')) {
       const key = url.pathname.split('/trade-reports/')[1];
       if (request.method() === 'POST' || request.method() === 'PUT') {
-        assert.equal(request.headers()['x-upsert'],'true');
+        assert.equal(request.headers()['x-upsert'],reportObjects.has(key)?'true':'false','first report is create-only; existing report overwrites');
         const body = request.postDataBuffer();
         const start = body.indexOf('%PDF-');
         const end = body.lastIndexOf('%%EOF');
@@ -187,6 +188,7 @@ try {
       if(request.method()==='GET'){
         legacyDetailReads++;
         if(onReportStopRead){const run=onReportStopRead;onReportStopRead=null;run();}
+        if(replaceReportOnStopRead){const run=replaceReportOnStopRead;replaceReportOnStopRead=null;run();}
         return send([...stops.values()].filter(row=>!tradeId||row.trade_id===tradeId));
       }
       if(request.method()==='POST'){
@@ -746,6 +748,14 @@ try {
   await page.getByText('已载入本周期最新 PDF。',{exact:true}).waitFor();
   assert.ok(await page.getByRole('button',{name:'预览 PDF',exact:true}).isVisible());
 
+  // A second device replaced the same file while this report was rendering.
+  const reportKey=user.id+'/'+cycle.id+'/'+reportRevision;
+  const concurrentFile=Buffer.from('%PDF-1.4\n% another device report\n%%EOF');
+  replaceReportOnStopRead=()=>reportObjects.set(reportKey,concurrentFile);
+  await download();
+  await reportForm.getByText('生成期间另一设备已更新云端报告，未覆盖；请重新生成。 已下载本地副本。',{exact:true}).waitFor();
+  assert.equal(reportWrites.length,1);assert.deepEqual(reportObjects.get(reportKey),concurrentFile);
+  reportObjects.set(reportKey,firstPdf.bytes);
   // Re-generate with changed mock data; the same private object key must be overwritten.
   modern.final_net_pnl=26;
   await page.getByRole('button',{name:'载入云端最新 PDF'}).click();

@@ -2,7 +2,7 @@ name: TradeGo 2.0 isolated account security candidate
 on:
   push:
     branches: [feature/ui-44.9.1]
-    paths: ['supabase/**', 'web/src/metrics.js', 'web/src/analytics.js', 'web/src/dashboard.js', 'web/src/data.js', 'web/src/financial-wire.js', 'web/src/atomic-workspace.js', 'web/src/snapshot.js', 'web/src/pagination.js', 'web/src/report-analysis.js', 'web/src/analytics-view.js', 'web/src/queued-image-upload.js', 'web/src/attachment-queue.js', 'web/src/offline.js', '.github/workflows/tradego2-account-security.yml']
+    paths: ['supabase/**', 'web/src/metrics.js', 'web/src/analytics.js', 'web/src/dashboard.js', 'web/src/data.js', 'web/src/financial-wire.js', 'web/src/atomic-workspace.js', 'web/src/snapshot.js', 'web/src/pagination.js', 'web/src/report-analysis.js', 'web/src/report-publication.js', 'web/src/analytics-view.js', 'web/src/queued-image-upload.js', 'web/src/attachment-queue.js', 'web/src/offline.js', '.github/workflows/tradego2-account-security.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -122,9 +122,23 @@ jobs:
           TRADEGO_ISOLATED_REPLAY=1 node supabase/tests/financial-numeric-oracle.mjs
           echo "PASS: all formal migrations replayed through SQL-only Cron; HOLD read-only assertion"
           test "$(psql -XAt -v ON_ERROR_STOP=1 -c 'select enabled from tradego_session_api.cleanup_control where singleton')" = f
-          # Test candidate only, never included in formal migration replay or linked projects.
-          psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/candidates/atomic-workspace-45.2.6.sql
+          # Generate a correctly named migration using the pinned local CLI.
+          # Keep the generated artifact out of the formal hosted migration history.
+          (cd "$RUNNER_TEMP/tradego2-replay" && supabase migration new --help && supabase migration new atomic_workspace_snapshot)
+          candidate="$(find "$RUNNER_TEMP/tradego2-replay/supabase/migrations" -maxdepth 1 -name '*_atomic_workspace_snapshot.sql' -type f)"
+          test -f "$candidate"
+          sed '1,2c\-- TradeGo 2.0 additive atomic workspace snapshot; reviewed migration candidate.' supabase/candidates/atomic-workspace-45.2.6.sql > "$candidate"
+          mkdir -p "$RUNNER_TEMP/tradego2-release-candidate"
+          cp "$candidate" "$RUNNER_TEMP/tradego2-release-candidate/"
+          cp supabase/ops/rollback-atomic-workspace.sql "$RUNNER_TEMP/tradego2-release-candidate/"
+          (cd "$RUNNER_TEMP/tradego2-release-candidate" && sha256sum *.sql > SHA256SUMS)
+          psql -X -v ON_ERROR_STOP=1 --single-transaction -f "$candidate"
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/atomic-workspace-security.sql
+          psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/ops/rollback-atomic-workspace.sql
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select to_regprocedure('public.my_tradego_workspace_snapshot(boolean)') is null")" = t
+          psql -X -v ON_ERROR_STOP=1 --single-transaction -f "$candidate"
+          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/atomic-workspace-security.sql
+          echo "PASS: generated migration apply, rollback and reapply in disposable stack"
           # Enable only in this disposable runner.
           psql -X -v ON_ERROR_STOP=1 -c 'update tradego_session_api.cleanup_control set enabled=true where singleton'
       - name: Install locked API test dependencies
@@ -143,6 +157,13 @@ jobs:
           (cd "$RUNNER_TEMP/tradego2-replay" && supabase status --output json) > "$status_file"
           node supabase/tests/isolated-edge-cron.mjs "$status_file" "$RUNNER_TEMP/tradego2-replay/supabase/functions/.env"
           TRADEGO_SESSION_CANDIDATE=1 node supabase/tests/isolated-api-acceptance.mjs "$status_file" "$RUNNER_TEMP/tradego2-replay/supabase/functions/.env"
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: atomic-workspace-migration-candidate
+          path: ${{ runner.temp }}/tradego2-release-candidate/
+          if-no-files-found: error
+          retention-days: 7
       - name: Stop isolated stack
         if: always()
         run: |

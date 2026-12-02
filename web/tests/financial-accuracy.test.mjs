@@ -338,3 +338,21 @@ test('large decorative sparkline keeps real endpoints, bucket peaks and chronolo
  assert.deepEqual(values,copy);
  assert.deepEqual(sparkSamples([2,1,3]).samples,[{index:0,value:2},{index:1,value:1},{index:2,value:3}]);
 });
+
+import {reportObjectFingerprint,guardedReportWrite,ReportConflictError,MAX_CLOUD_REPORT_BYTES} from '../src/report-publication.js';
+test('report preflight rejects concurrent replacement, including change during verification',async()=>{
+ const a=await reportObjectFingerprint({data:new Blob(['old'])}),b=await reportObjectFingerprint({data:new Blob(['new'])});
+ assert.notEqual(a,b);
+ let current=a,writes=0;
+ const run=(baseline,verify=async()=>{})=>guardedReportWrite({baseline,readVersion:async()=>current,verify,file:new Blob(['next']),write:async options=>{writes++;return options;}});
+ current=b;await assert.rejects(()=>run(a),ReportConflictError);
+ current=a;await assert.rejects(()=>run(a,async()=>{current=b;}),ReportConflictError);assert.equal(writes,0);
+ assert.deepEqual(await run(b),{upsert:true});current=null;assert.deepEqual(await run(null),{upsert:false});assert.equal(writes,2);
+ await assert.rejects(()=>guardedReportWrite({baseline:null,readVersion:async()=>null,verify:async()=>{},write:async()=>assert.fail('oversized upload'),file:{size:MAX_CLOUD_REPORT_BYTES+1}}),/50 MiB/);
+});
+test('report absence requires explicit 404, other errors do not authorize overwrite',async()=>{
+ assert.equal(await reportObjectFingerprint({error:{statusCode:'404'}}),null);
+ await assert.rejects(()=>reportObjectFingerprint({error:new Error('network')}));
+ await assert.rejects(()=>reportObjectFingerprint({error:{status:403,message:'forbidden'}}));
+ await assert.rejects(()=>reportObjectFingerprint({data:new Blob([])}),/无法核验/);
+});

@@ -8,7 +8,7 @@ import { stopTimeline, stopPayload } from './stop-history.js';
 import { disciplineFields, reviewTextFields, reviewPayload, reviewStatusLabel, reviewBreakdown } from './review.js';
 import { offlineStore, syncQueuedTrades, assertCycleSealReady } from './offline.js';
 import { bindPwaControls, pwaControls, checkAppUpdate } from './install.js';
-import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport, cycleReportRevision, assertReportRevision, samePdfBytes, previewPdf, sharePdf, readReportDetails, verifyReportSnapshot, checkCycleReportSource } from './reports.js';
+import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport, cycleReportRevision, assertReportRevision, samePdfBytes, previewPdf, sharePdf, readReportDetails, verifyReportSnapshot, checkCycleReportSource, captureCycleReportVersion } from './reports.js';
 import {makeReportSource,sourceStatusText} from './report-source.js';
 import {reportAnalysis} from './report-analysis.js';
 import {SnapshotChangedError} from './snapshot.js';
@@ -896,6 +896,8 @@ function bindReports(cycle) {
       await withAttachmentLock(userId,()=>reconcileAttachedTrades(storeFor(userId),attachmentStore(userId)));
       if(storeFor(userId).list().some(e=>e.attachmentIds?.length))throw Error('本机还有待同步截图，请先完成同步再生成 PDF。');
       const revision=scope==='cycle'?await cycleReportRevision(cycle.id):null;
+      let baseline=null,baselineKnown=false;
+      if(revision){try{baseline=await captureCycleReportVersion(userId,cycle.id,revision);baselineKnown=true;}catch{/* local report remains available, no blind overwrite */}}
       const workspace=await readWorkspace({includeDetails:true});
       if(!stillHere())return;
       const freshCycle=scope==='cycle'?workspace.cycles.find(c=>c.id===cycle.id):null;
@@ -929,15 +931,16 @@ function bindReports(cycle) {
       if(revision)await assertReportRevision(cycle.id,revision);
       let saved = false;
       let uploaded = false;
-      if (scope === 'cycle' && !skipped) {
+      if (scope === 'cycle' && !skipped && !baselineKnown)notice(form,'无法核验已有云端报告，未覆盖；已下载本地副本。',true);
+      if (scope === 'cycle' && !skipped && baselineKnown) {
         try {
-          await saveCycleReport(userId, cycle.id, file,revision);
+          await saveCycleReport(userId,cycle.id,file,revision,baseline,()=>verifyReportSnapshot(workspace,trades,selectedStages,details));
           uploaded = true;
           const stored = await readCycleReport(userId,cycle.id,revision);
           saved = await samePdfBytes(file,stored);
           if(!saved)throw new Error('云端文件与本地文件不同');
-        } catch {
-          if(stillHere())notice(form, uploaded?'PDF 已上传，但云端回读校验未通过。请重新载入最新报告。':'PDF 已生成，但云端保存未确认。已下载本地副本。', true);
+        } catch (error) {
+          if(stillHere())notice(form, uploaded?'PDF 已上传，但云端回读校验未通过。请重新载入最新报告。':error?.name==='ReportConflictError'?error.message+' 已下载本地副本。':error?.message?.includes('50 MiB')?error.message:'PDF 已生成，但云端保存未确认。已下载本地副本。', true);
         }
       }
       if(!stillHere())return;
