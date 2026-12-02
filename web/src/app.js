@@ -16,7 +16,7 @@ const symbols = ['XAUUSD', 'BTCUSD', 'ETHUSD'];
 const strategyActive = s => s.is_active !== false && !s.deleted_at;
 const strategyDirection = { long: '做多', short: '做空', both: '双向' };
 const cashTypes = { deposit: '存入', withdrawal: '取出', adjustment: '调整' };
-const state = { user: null, workspace: null, cycle: null, page: 'overview', authMode: recoveryLanding ? 'recoveryPending' : 'login', period: 'day', allAnalytics: false, analyticsSymbol: '', analyticsStrategy: '', month: null, day: null, more: false, tradeSymbol: '', tradeDirection: '', tradeResult: '', tradeSearch: '', dashboardRange:'all', dashboardDay:null };
+const state = { user: null, workspace: null, cycle: null, page: 'overview', authMode: recoveryLanding ? 'recoveryPending' : 'login', period: 'day', allAnalytics: false, analyticsSymbol: '', analyticsStrategy: '', month: null, day: null, more: false, tradeSymbol: '', tradeDirection: '', tradeResult: '', tradeSearch: '', dashboardRange:'all', dashboardDay:null, tradeSelected:null, tradePage:1, tradePageSize:10, tradeFrom:'', tradeTo:'' };
 let recoveryUserId = null;
 const recovering = () => state.authMode.startsWith('recovery');
 let loadVersion = 0;
@@ -235,22 +235,22 @@ function renderDistribution(trades) {
     <div class="distribution-body"><div class="donut" role="img" aria-label="交易品种分布，共 ${total} 笔" style="--donut:${total?'conic-gradient('+segments.join(',')+')':'#263244'}"><div><strong>${total}</strong><small>总交易</small></div></div>
     <div class="distribution-legend">${symbols.map((code,i)=>`<div><span style="--symbol-color:${colors[i]}">${code}</span><b>${total?(100*counts[i]/total).toFixed(1):'0.0'}%</b></div>`).join('')}</div></div></section>`;
 }
-function renderTable(trades, recycled, emptyText = '这个周期还没有交易') {
+function renderTable(trades, recycled, emptyText = '这个周期还没有交易', full=false) {
   if (!trades.length) return `<div class="empty">${recycled ? '回收站为空' : emptyText}</div>`;
-  return `<div class="table-wrap trade-table"><table role="table"><thead><tr><th>品种</th><th>方向</th><th>开仓 / 平仓 · UTC+2</th>
-    <th>净盈亏 (USD)</th><th>R 值</th><th>结果</th><th>操作</th></tr></thead><tbody>${trades.map(t => `<tr role="row" class="trade-row">
+  return `<div class="table-wrap trade-table"><table role="table"><thead><tr><th>品种</th><th>方向</th><th>开仓 / 平仓 · UTC+2</th>${full?'<th class="desktop-price">开仓价</th><th class="desktop-price">平仓价</th><th class="desktop-price">仓位</th>':''}
+    <th>净盈亏 (USD)</th><th>R 值</th><th>结果</th><th>操作</th></tr></thead><tbody>${trades.map(t => `<tr role="row" class="trade-row ${full&&state.tradeSelected===t.id?'selected-trade':''}">
     <td role="cell" class="trade-symbol"><span class="symbol-icon symbol-${html(t.symbol_code)}" aria-hidden="true">${symbolMark(t.symbol_code)}</span><strong>${html(t.symbol_code)}</strong>${t.review_status ? `<small class="review-label muted">${reviewStatusLabel(t.review_status)}</small>` : ''}</td>
     <td role="cell" class="trade-direction"><span class="pill ${t.direction==='long'?'positive':'negative'}">${t.direction === 'long' ? '做多' : '做空'}</span></td>
     <td role="cell" class="trade-time"><small>${dateText(t.opened_at)}</small><small>→ ${dateText(t.closed_at)}</small></td>
-    <td role="cell" class="trade-pnl ${pnlTone(t.final_net_pnl)}"><strong>${money(t.final_net_pnl)}</strong></td>
+    ${full?`<td class="desktop-price">${html(t.open_price??'—')}</td><td class="desktop-price">${html(t.close_price??'—')}</td><td class="desktop-price">${html(t.quantity??'—')} ${html(t.quantity_unit??'')}</td>`:''}<td role="cell" class="trade-pnl ${pnlTone(t.final_net_pnl)}"><strong>${money(t.final_net_pnl)}</strong></td>
     <td role="cell" class="trade-r"><small>R</small> ${t.r_multiple == null ? '—' : Number(t.r_multiple).toFixed(2)}</td>
     <td role="cell" class="trade-result"><span class="pill ${pnlTone(t.final_net_pnl)}">${resultName(t.final_net_pnl)}</span></td>
-    <td role="cell" class="trade-action"><button class="row-action" data-trade="${html(t.id)}">${recycled ? '恢复' : '查看'} <span aria-hidden="true">›</span></button></td></tr>`).join('')}</tbody></table></div>`;
+    <td role="cell" class="trade-action"><button class="row-action" data-trade="${html(t.id)}">${recycled ? '恢复' : '查看'} <span aria-hidden="true">›</span></button></td>${full&&(t.review_notes||t.entry_reason)?`<td class="trade-note" role="cell">${html(t.review_notes||t.entry_reason)}</td>`:''} </tr>`).join('')}</tbody></table></div>`;
 }
 function renderTradeFilters() {
  return `<div class="card trade-filters"><div class="symbol-filters" aria-label="品种筛选">${['',...symbols].map(code=>`<button type="button" data-trade-symbol="${code}" aria-pressed="${state.tradeSymbol===code}">${code||'全部'}</button>`).join('')}</div>
  <div class="filters"><label>方向<select id="trade-direction"><option value="">全部</option><option value="long" ${state.tradeDirection==='long'?'selected':''}>做多</option><option value="short" ${state.tradeDirection==='short'?'selected':''}>做空</option></select></label>
- <label>结果<select id="trade-result"><option value="">全部</option>${['盈利','亏损','保本'].map(x=>`<option ${state.tradeResult===x?'selected':''}>${x}</option>`).join('')}</select></label><label>搜索交易<input id="trade-search" type="search" placeholder="品种、复盘备注" value="${html(state.tradeSearch)}"></label></div></div>`;
+ <label>结果<select id="trade-result"><option value="">全部</option>${['盈利','亏损','保本'].map(x=>`<option ${state.tradeResult===x?'selected':''}>${x}</option>`).join('')}</select></label><label>搜索交易<input id="trade-search" type="search" placeholder="品种、复盘备注" value="${html(state.tradeSearch)}"></label></div><details class="trade-date-filter" ${state.tradeFrom||state.tradeTo?'open':''}><summary>日期筛选 · UTC+2</summary><div class="fields"><label>开始日期<input type="date" id="trade-from" value="${html(state.tradeFrom)}"></label><label>结束日期<input type="date" id="trade-to" value="${html(state.tradeTo)}"></label></div></details><button id="trade-reset" class="text-link">重置筛选</button></div>`;
 }
 
 function render() {
@@ -269,8 +269,11 @@ function render() {
   const tabs = { overview: '首页', trades: '交易记录', analytics: '分析', calendar: '日历', library: '策略与标签', funds: '资金管理', reports: '导出报告', recycle: '回收站' };
   const navIcons={overview:'⌂',trades:'▤',analytics:'▥',calendar:'▦',library:'◇',funds:'◎',reports:'▧',recycle:'⌫'};
   const corePages=['overview','trades','analytics','calendar'];
-  const filtered=live.filter(t=>(!state.tradeSymbol||t.symbol_code===state.tradeSymbol)&&(!state.tradeDirection||t.direction===state.tradeDirection)&&(!state.tradeResult||resultName(t.final_net_pnl)===state.tradeResult)&&(!state.tradeSearch||[t.symbol_code,t.review_notes,t.entry_reason,t.exit_reason].some(v=>String(v??'').toLowerCase().includes(state.tradeSearch.toLowerCase()))));
+  const filtered=[...live].sort((a,b)=>Date.parse(b.closed_at??b.created_at)-Date.parse(a.closed_at??a.created_at)).filter(t=>(!state.tradeFrom||(tradeDay(t)&&tradeDay(t)>=state.tradeFrom))&&(!state.tradeTo||(tradeDay(t)&&tradeDay(t)<=state.tradeTo))&&(!state.tradeSymbol||t.symbol_code===state.tradeSymbol)&&(!state.tradeDirection||t.direction===state.tradeDirection)&&(!state.tradeResult||resultName(t.final_net_pnl)===state.tradeResult)&&(!state.tradeSearch||[t.symbol_code,t.review_notes,t.entry_reason,t.exit_reason].some(v=>String(v??'').toLowerCase().includes(state.tradeSearch.toLowerCase()))));
   const filteredStats=tradeStatistics(filtered);
+  const pageCount=Math.max(1,Math.ceil(filtered.length/state.tradePageSize));state.tradePage=Math.min(pageCount,state.tradePage);
+  const pageTrades=filtered.slice((state.tradePage-1)*state.tradePageSize,state.tradePage*state.tradePageSize);
+  const selectedTrade=pageTrades.find(t=>t.id===state.tradeSelected)??pageTrades[0];
   const strategyScope = (state.allAnalytics ? trades.filter(t => !t.deleted_at) : live).filter(t =>
     !state.analyticsSymbol || t.symbol_code === state.analyticsSymbol);
   const analysisTrades = strategyScope.filter(t =>
@@ -279,7 +282,7 @@ function render() {
   const latestTrade = live.find(t => t.closed_at);
   const month = state.month ?? (latestTrade ? tradeDay(latestTrade).slice(0, 7) : currentMonth);
   root.innerHTML = `<header class="top"><div class="top-inner">${brand}<div class="top-actions">
-    ${pwaControls}<span class="sync-status ${entries.length?'sync-pending':''}" role="status">${entries.length?'待同步 '+entries.length+' 笔':syncedAt?'已同步 · '+serverInput(syncedAt.toISOString()).slice(5).replace('T',' '):'云端已连接'}</span><button id="refresh">刷新</button><button id="signout">退出</button></div></div></header>
+    ${pwaControls}<span class="sync-status ${entries.length?'sync-pending':''}" aria-live="polite">${entries.length?'待同步 '+entries.length+' 笔':syncedAt?'已同步 · '+serverInput(syncedAt.toISOString()).slice(5).replace('T',' '):'云端已连接'}</span><button id="refresh">刷新</button><button id="signout">退出</button></div></div></header>
     <div class="shell"><nav class="app-nav ${state.more?'more-open':''}" aria-label="页面">${Object.entries(tabs).map(([id,label])=>`<button class="${corePages.includes(id)?'nav-core':'nav-extra'}" data-page="${id}" ${state.page===id?'aria-current="page"':''}><span class="nav-icon" aria-hidden="true">${navIcons[id]}</span><span>${label}</span></button>`).join('')}<button class="nav-more" id="more-nav" aria-expanded="${state.more}" ${!corePages.includes(state.page)?'data-active="true"':''}><span class="nav-icon" aria-hidden="true">•••</span><span>更多</span></button></nav>
     <main class="page-${state.page}"><div class="heading"><div><p class="muted">${html(account.name)} · USD</p><h1>${tabs[state.page]}</h1></div>
     <div class="cycle-actions">
@@ -295,7 +298,7 @@ function render() {
     state.page === 'library' ? renderLibrary(strategies, tags) :
     state.page === 'analytics' ? renderAnalytics(analysisTrades, strategies, state.period, state.allAnalytics, state.analyticsSymbol, state.analyticsStrategy, strategyScope, tags) :
     state.page === 'calendar' ? renderCalendar(live, month, state.day) :
-    state.page === 'reports' ? renderReports(cycle) : state.page==='overview'?'': `<section class="card"><div class="section-head"><h2>${recycled ? '已删除交易' : state.page === 'overview' ? '最近交易' : '全部交易'}</h2>
+    state.page === 'reports' ? renderReports(cycle) : state.page==='overview'?'': state.page==='trades'?renderTradePage(pageTrades,selectedTrade,filtered.length,pageCount): `<section class="card"><div class="section-head"><h2>${recycled ? '已删除交易' : state.page === 'overview' ? '最近交易' : '全部交易'}</h2>
       <span class="muted">${recycled ? trades.filter(t => t.deleted_at).length : state.page==='trades'?filtered.length:live.length} 笔${state.page==='overview'?'<button class="text-link" data-page="trades">查看全部</button>':''}</span></div>
       ${renderTable(recycled ? trades.filter(t => t.deleted_at) : state.page === 'overview' ? live.slice(0, 5) : filtered, recycled)}</section>`}
     </main></div>${cycle?.status === 'active' && !recycled && ['overview', 'trades'].includes(state.page) ? '<button class="primary floating" id="new-trade" aria-label="新增交易 · 记一笔">＋ 新增交易</button>' : ''}`;
@@ -311,7 +314,10 @@ function render() {
     window.scrollTo(0,pageScroll.get(state.page)??0);
   });
   root.querySelectorAll('[data-trade]').forEach(button => button.onclick = () => {
-    tradeEditor(trades.find(trade => trade.id === button.dataset.trade), recycled);
+    const trade=trades.find(t=>t.id===button.dataset.trade);if(!trade)return;
+    if(recycled)tradeEditor(trade,true);
+    else if(state.page==='trades'&&matchMedia('(min-width:1150px)').matches){state.tradeSelected=trade.id;render();}
+    else tradeDetail(trade);
   });
   bind('#more-nav',()=>{state.more=!state.more;render();});
   root.querySelectorAll('[data-dash-range]').forEach(b=>b.onclick=()=>{
@@ -319,14 +325,18 @@ function render() {
   });
   const daySelect=root.querySelector('#dashboard-day');
   if(daySelect)daySelect.onchange=()=>{state.dashboardDay=daySelect.value||null;const y=scrollY;render();window.scrollTo(0,y);root.querySelector('#dashboard-day')?.focus({preventScroll:true});};
-  root.querySelectorAll('[data-trade-symbol]').forEach(b=>b.onclick=()=>{state.tradeSymbol=b.dataset.tradeSymbol;render();});
-  for(const [selector,key] of [['#trade-direction','tradeDirection'],['#trade-result','tradeResult'],['#trade-search','tradeSearch']]){
-    const input=root.querySelector(selector);if(input)input.onchange=()=>{state[key]=input.value;render();};
+  root.querySelectorAll('[data-trade-symbol]').forEach(b=>b.onclick=()=>{state.tradeSymbol=b.dataset.tradeSymbol;state.tradePage=1;state.tradeSelected=null;render();});
+  bind('#trade-reset',()=>{state.tradeSymbol=state.tradeDirection=state.tradeResult=state.tradeSearch=state.tradeFrom=state.tradeTo='';state.tradePage=1;state.tradeSelected=null;render();});
+  bind('#trade-prev',()=>{state.tradePage--;state.tradeSelected=null;render();});bind('#trade-next',()=>{state.tradePage++;state.tradeSelected=null;render();});
+  const pageSize=root.querySelector('#trade-page-size');if(pageSize)pageSize.onchange=()=>{state.tradePageSize=Number(pageSize.value);state.tradePage=1;state.tradeSelected=null;render();};
+  bind('#side-detail',()=>{if(selectedTrade)tradeDetail(selectedTrade);});
+  for(const [selector,key] of [['#trade-direction','tradeDirection'],['#trade-result','tradeResult'],['#trade-search','tradeSearch'],['#trade-from','tradeFrom'],['#trade-to','tradeTo']]){
+    const input=root.querySelector(selector);if(input)input.onchange=()=>{state[key]=input.value;state.tradePage=1;state.tradeSelected=null;render();};
   }
   const select = root.querySelector('#cycle');
   if (select) select.onchange = () => {
     state.cycle = select.value;
-    state.month = state.day = state.dashboardDay = null;
+    state.month = state.day = state.dashboardDay = null;state.tradePage=1;state.tradeSelected=null;
     render();
   };
   for (const [selector, key, parse] of [
@@ -385,7 +395,7 @@ function render() {
       x.canvas.onclick=e=>{
         const bounds=x.canvas.getBoundingClientRect();
         const ratio=Math.max(0,Math.min(1,(e.clientX-bounds.left-65)/Math.max(1,bounds.width-79)));
-        const i=Math.round(ratio*(dashRows.length-1));
+        const i=Math.max(0,Math.round(ratio*dashRows.length)-1);
         state.dashboardDay=dashRows[i]?.day??null;const y=scrollY;render();window.scrollTo(0,y);
       };
     });
@@ -430,14 +440,16 @@ function drawDashboardChart(canvas,rows,key,color,chosen){
  if(w<80||h<60)return;
  canvas.width=w*dpr;canvas.height=h*dpr;ctx.scale(dpr,dpr);
  const left=65,right=w-14,top=16,bottom=h-30;
- const values=rows.map(r=>r[key]);
+ const start=rows[0][key==='pnl'?'beforePnl':'beforeEquity'];
+ const values=[start,...rows.map(r=>r[key])];
  const low=Math.min(...values,...(key==='pnl'?[0]:[])),high=Math.max(...values,...(key==='pnl'?[0]:[]));
  const pad=(high-low||Math.max(Math.abs(high)*.1,1))*.12,min=low-pad,max=high+pad;
- const x=i=>rows.length===1?(left+right)/2:left+(right-left)*i/(rows.length-1);
+ const x=i=>left+(right-left)*(i+1)/rows.length;
  const y=v=>bottom-(v-min)/(max-min)*(bottom-top);
  ctx.font='11px system-ui';ctx.textAlign='right';
  for(let i=0;i<5;i++){const v=max-(max-min)*i/4;ctx.strokeStyle='#2b3545';ctx.beginPath();ctx.moveTo(left,y(v));ctx.lineTo(right,y(v));ctx.stroke();ctx.fillStyle='#a8b4c8';ctx.fillText(money(v),left-6,y(v)+4,left-8);}
  if(key==='pnl'&&min<=0&&max>=0){ctx.strokeStyle='#64748b';ctx.beginPath();ctx.moveTo(left,y(0));ctx.lineTo(right,y(0));ctx.stroke();}
+ ctx.strokeStyle=key==='pnl'?(rows[0][key]<0?'#ef4444':'#22c55e'):color;ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(left,y(start));ctx.lineTo(x(0),y(rows[0][key]));ctx.stroke();ctx.textAlign='left';ctx.fillStyle='#a8b4c8';ctx.fillText('起点',left,h-9);
  for(let i=1;i<rows.length;i++){ctx.strokeStyle=key==='pnl'?(rows[i][key]<0?'#ef4444':'#22c55e'):color;ctx.lineWidth=2.5;ctx.beginPath();ctx.moveTo(x(i-1),y(rows[i-1][key]));ctx.lineTo(x(i),y(rows[i][key]));ctx.stroke();}
  const step=Math.max(1,Math.ceil(rows.length/Math.max(2,Math.floor((right-left)/64))));
  rows.forEach((row,i)=>{
@@ -947,7 +959,8 @@ function installInstructions() {
   openEditor('安装 TradeGo', '<p>在 Safari 点分享，再点「添加到主屏幕」。</p>');
 }
 
-function openEditor(heading, body, actionLabel, action, secondary, secondaryLabel = '移入回收站', secondaryDescription = '这笔交易将从统计中移除，可以在回收站恢复。') {
+function openEditor(heading, body, actionLabel, action, secondary, secondaryLabel = '移入回收站', secondaryDescription = '这笔交易将从统计中移除，可以在回收站恢复。', afterSave) {
+  dialog.classList.remove('trade-sheet','detail-sheet');
   dialog.innerHTML = `<form><div class="section-head"><h2 id="dialog-title">${heading}</h2>
     <button type="button" id="close-dialog" aria-label="关闭">×</button></div>
     ${body}<p role="status"></p><div class="dialog-actions">
@@ -960,9 +973,10 @@ function openEditor(heading, body, actionLabel, action, secondary, secondaryLabe
   if (action) form.onsubmit = event => {
     event.preventDefault();
     submit(form, async data => {
-      await action(data);
+      const saved=await action(data);
       dialog.close();
       await refresh().catch(workspaceError);
+      if(afterSave)afterSave(saved);
     });
   };
   if (secondary) dialog.querySelector('#secondary').onclick = () => {
@@ -1039,6 +1053,34 @@ function bindStopHistory(details,trade,active) {
     editor.querySelector('[data-stop-cancel]').onclick=()=>{if(!busy)reset();};
   }
 }
+function displayFields(rows){return '<dl class="detail-fields">'+rows.map(([label,value])=>`<div><dt>${html(label)}</dt><dd>${html(value??'—')}</dd></div>`).join('')+'</dl>';}
+function tradeSummary(trade){
+ const active=state.workspace.cycles.some(c=>c.id===trade.cycle_id&&c.status==='active');
+ const names=state.workspace.strategies.filter(s=>strategyIdsOf(trade).includes(s.id)).map(s=>s.name).join('、');
+ return `<div class="trade-summary"><div class="section-head"><strong><span class="symbol-icon symbol-${html(trade.symbol_code)}">${symbolMark(trade.symbol_code)}</span> ${html(trade.symbol_code)}</strong><span class="pill ${pnlTone(trade.final_net_pnl)}">${resultName(trade.final_net_pnl)}</span></div><div class="detail-pnl ${pnlTone(trade.final_net_pnl)}">${money(trade.final_net_pnl)} <small>USD</small></div>
+ ${displayFields([['方向',trade.direction==='long'?'做多':'做空'],['R 值',trade.r_multiple==null?'—':Number(trade.r_multiple).toFixed(2)],['复盘状态',reviewStatusLabel(trade.review_status)],['周期状态',active?'进行中':'已封存 · 只读'],['开仓时间 · UTC+2',dateText(trade.opened_at)],['平仓时间 · UTC+2',dateText(trade.closed_at)],['开仓价',trade.open_price],['平仓价',trade.close_price],['仓位',trade.quantity==null?'—':trade.quantity+' '+(trade.quantity_unit??'')],['策略',names||'未分类']])}</div>`;
+}
+function renderTradePage(rows,selected,total,pages){
+ return `<div class="trades-layout"><section class="card trades-list"><div class="section-head"><h2>全部交易</h2><span class="muted">${total} 笔</span></div>${renderTable(rows,false,'没有符合筛选的交易',true)}
+ <div class="trade-pagination"><span class="muted">共 ${total} 条记录</span><button id="trade-prev" ${state.tradePage===1?'disabled':''}>‹</button><span>${state.tradePage} / ${pages}</span><button id="trade-next" ${state.tradePage>=pages?'disabled':''}>›</button><select id="trade-page-size" aria-label="每页笔数">${[10,20,50].map(n=>`<option value="${n}" ${state.tradePageSize===n?'selected':''}>每页 ${n}</option>`).join('')}</select></div></section>
+ <aside class="card trade-side"><div class="section-head"><h2>交易详情</h2></div>${selected?tradeSummary(selected)+`<p class="detail-note">${html(selected.review_notes||selected.entry_reason||'暂无备注')}</p><button id="side-detail" class="primary">打开完整详情</button>`:'<p class="muted">请选择交易</p>'}</aside></div>`;
+}
+function tradeDetail(trade){
+ const active=state.workspace.cycles.some(c=>c.id===trade.cycle_id&&c.status==='active');
+ const discipline=disciplineFields.map(([key,label])=>[label,trade[key]===true?'是':trade[key]===false?'否':'未记录']);
+ const readOnly=`<section class="editor-section">${tradeSummary(trade)}</section><section class="editor-section"><h3>风险与止损</h3>${displayFields([['初始风险（USD）',trade.initial_risk_amount==null?'—':money(trade.initial_risk_amount)],['初始风险比例',trade.initial_risk_pct==null?'—':trade.initial_risk_pct+'%'],['初始止损价',trade.initial_stop_price],['最终止损价',trade.final_stop_price],['计划盈亏比',trade.planned_rr]])}</section>
+ <section class="editor-section"><h3>交易计划与复盘</h3>${displayFields(reviewTextFields.map(([key,label])=>[label,trade[key]]))}</section><section class="editor-section"><h3>交易纪律</h3>${displayFields(discipline)}</section>
+ <details id="trade-stops"><summary>移动止损历史</summary><div class="stop-list"></div>${active?`<div class="stop-editor"><label>移动后止损价格<input type="number" step="any" data-stop-price></label><label>移动时间 · UTC+2<input type="datetime-local" data-stop-time></label><label>移动原因（选填）<textarea maxlength="500" data-stop-note rows="2"></textarea></label><button type="button" data-stop-save>新增止损记录</button><button type="button" data-stop-cancel>清空输入</button></div>`:''}<p role="status"></p></details>
+ <details id="trade-tags"><summary>错误标签</summary><div class="tag-links"></div><p role="status"></p></details><details id="trade-images"><summary>交易截图</summary><div class="images"></div><p role="status"></p></details>
+ <div class="detail-actions">${active?'<button type="button" id="edit-trade" class="primary">编辑交易</button>':''}${active?'<button type="button" id="again-trade">再记一笔</button>':''}</div>`;
+ openEditor('交易详情',readOnly,null,null,active?()=>writeTrade({deleted_at:new Date().toISOString()},trade):undefined);
+ dialog.classList.add('trade-sheet','detail-sheet');
+ dialog.querySelector('#edit-trade')?.addEventListener('click',()=>tradeEditor(trade));
+ dialog.querySelector('#again-trade')?.addEventListener('click',()=>{state.cycle=trade.cycle_id;tradeEditor();});
+ bindStopHistory(dialog.querySelector('#trade-stops'),trade,active);
+ bindTradeTags(dialog.querySelector('#trade-tags'),trade,active);
+ bindTradeImages(dialog.querySelector('#trade-images'),trade,active,state.user.id);
+}
 function tradeEditor(trade, recycled = false) {
   const workspace = state.workspace;
   const cycleId = trade?.cycle_id ?? state.cycle;
@@ -1058,14 +1100,14 @@ function tradeEditor(trade, recycled = false) {
     : `<label>${label}<textarea name="${key}" rows="3" maxlength="${limit}">${html(trade?.[key])}</textarea></label>`;
   const optionalSelect = (key,label,options) => `<label>${label}<select name="${key}">${options.map(([value,caption])=>
     `<option value="${value}" ${String(trade?.[key] ?? '')===value?'selected':''}>${caption}</option>`).join('')}</select></label>`;
-  openEditor(trade ? '交易详情' : '新增交易', `<fieldset ${active ? '' : 'disabled'}>
-    <div class="fields"><label>品种<select name="symbol_code">${symbols.map(s => `<option ${s === trade?.symbol_code ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
+  openEditor(trade ? '编辑交易' : '新增交易', `<fieldset ${active ? '' : 'disabled'}>
+    <section class="editor-section"><h3>基本信息</h3><p class="muted">一笔完整交易 · USD · MT5 UTC+2</p><div class="fields"><label>品种<select name="symbol_code">${symbols.map(s => `<option ${s === trade?.symbol_code ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
     <label>方向<select name="direction"><option value="long">做多</option><option value="short" ${trade?.direction === 'short' ? 'selected' : ''}>做空</option></select></label>
     ${input('final_net_pnl', '最终净盈亏（USD）', '0.01', 'required')}
     ${input('initial_risk_amount', '初始风险（USD）', '0.01', 'min="0.01"')}
     <label>开仓时间 · UTC+2<input type="datetime-local" name="opened_at" value="${serverInput(trade?.opened_at)}"></label>
-    <label>平仓时间 · UTC+2<input type="datetime-local" name="closed_at" value="${serverInput(trade?.closed_at)}"></label></div>
-    <fieldset><legend>交易策略（选填，可多选）</legend>
+    <label>平仓时间 · UTC+2<input type="datetime-local" name="closed_at" value="${serverInput(trade?.closed_at)}"></label></div></section>
+    <fieldset class="editor-section"><legend>交易策略（选填，可多选）</legend>
     ${strategies.length ? strategies.map(s => `<label class="check"><input type="checkbox" name="strategy_ids" value="${html(s.id)}" ${selectedStrategies.has(s.id) ? 'checked' : ''}>${html(s.name)}${strategyActive(s) ? '' : '（已停用）'}</label>`).join('') : '<p class="muted">暂无可选策略</p>'}
     <p class="muted">不勾选即为未分类；已停用策略仅显示已有的关联。</p></fieldset>
     <details><summary>价格与仓位</summary><div class="fields">
@@ -1107,9 +1149,10 @@ function tradeEditor(trade, recycled = false) {
         if(changed.length && !confirm('你正在主动修正初始止损或初始风险。修改初始风险金额会重新计算 R 值；移动止损请使用独立历史记录。确认修改？'))throw new Error('已取消初始风险修正，交易未保存。');
       }
       const strategyIds = data.getAll('strategy_ids');
-      if (trade) await writeTradeWithStrategies(payload, trade, strategyIds);
-      else storeFor(state.user.id).put({ id: crypto.randomUUID(), queuedAt: new Date().toISOString(), payload, strategyIds });
-    } : null, trade && active ? () => writeTrade({ deleted_at: new Date().toISOString() }, trade) : undefined);
+      if (trade) {await writeTradeWithStrategies(payload, trade, strategyIds);return trade.id;}
+      const id=crypto.randomUUID();storeFor(state.user.id).put({ id, queuedAt: new Date().toISOString(), payload, strategyIds });return id;
+    } : null, trade && active ? () => writeTrade({ deleted_at: new Date().toISOString() }, trade) : undefined, undefined, undefined, id=>{const saved=state.workspace?.trades.find(t=>t.id===id&&!t.deleted_at);if(saved&&!offlineMode)tradeDetail(saved);});
+  dialog.classList.add('trade-sheet');
   const stops = dialog.querySelector('#trade-stops');
   if(stops)bindStopHistory(stops,trade,active);
   const tagDetails = dialog.querySelector('#trade-tags');
@@ -1140,7 +1183,7 @@ client.auth.onAuthStateChange((event, session) => {
     state.workspace = null;
     state.cycle = null;
     state.page = 'overview';
-    state.dashboardRange='all';state.dashboardDay=null;pageScroll.clear();syncedAt=null;
+    state.dashboardRange='all';state.dashboardDay=null;pageScroll.clear();syncedAt=null;state.tradeSelected=null;state.tradePage=1;state.tradeSymbol=state.tradeDirection=state.tradeResult=state.tradeSearch=state.tradeFrom=state.tradeTo='';
     state.month = state.day = null;
     state.analyticsSymbol = state.analyticsStrategy = '';
     state.allAnalytics = false;

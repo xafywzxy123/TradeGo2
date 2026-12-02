@@ -10,7 +10,7 @@ export function dashboardDays(initial,trades,cash) {
   events.forEach((event,i)=>{
     if(!event.at||!Number.isFinite(Date.parse(event.at)))return;
     const day=serverInput(event.at).slice(0,10);
-    const row=byDay.get(day)??{day,trades:[]};
+    const row=byDay.get(day)??{day,trades:[],beforePnl:Math.round((points[i].trading-points[0].trading)*100)/100,beforeEquity:points[i].equity};
     row.pnl=Math.round((points[i+1].trading-points[0].trading)*100)/100;
     row.equity=points[i+1].equity;
     if(event.trade)row.trades.push(event.trade);

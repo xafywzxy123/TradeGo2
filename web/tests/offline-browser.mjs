@@ -217,6 +217,7 @@ try {
     assert.equal(cloud.size,2);
     assert.equal(insertRequests,2);
     await second.locator('[data-trade="'+modern.id+'"]').click();
+    await second.getByRole('button',{name:'编辑交易',exact:true}).click();
     await second.getByText('交易计划与复盘（选填）',{exact:true}).click();
     assert.equal(await second.locator('[name=trade_plan]').inputValue(),'测试交易计划');
     await second.getByRole('button',{name:'关闭',exact:true}).click();
@@ -269,6 +270,17 @@ try {
   await page.getByRole('button',{name:'交易记录',exact:true}).first().click();
   assert.equal(await page.locator('.trade-table .trade-row').count(),3);
   await page.screenshot({path:'ui-screenshots/mobile-trades.png',fullPage:true});
+  await page.locator('[data-trade="'+modern.id+'"]').click();
+  await page.getByRole('heading',{name:'交易详情',exact:true}).waitFor();
+  assert.equal(await page.locator('#editor input[name=final_net_pnl]').count(),0,'detail must be read-only by default');
+  await page.screenshot({path:'ui-screenshots/mobile-trade-detail.png'});
+  await page.getByRole('button',{name:'编辑交易',exact:true}).click();
+  await page.getByRole('heading',{name:'编辑交易',exact:true}).waitFor();
+  await page.getByRole('button',{name:'关闭',exact:true}).click();
+  await page.getByRole('button',{name:'新增交易 · 记一笔'}).click();
+  await page.getByRole('heading',{name:'新增交易',exact:true}).waitFor();
+  await page.screenshot({path:'ui-screenshots/mobile-new-trade.png'});
+  await page.getByRole('button',{name:'关闭',exact:true}).click();
   await page.locator('[data-trade-symbol="XAUUSD"]').click();
   assert.ok(await page.locator('.trade-table .trade-row').count()>0);
   await page.locator('[data-trade-symbol=""]').click();
@@ -283,7 +295,7 @@ try {
     if(width===1280)await page.screenshot({path:'ui-screenshots/desktop-dashboard.png',fullPage:true});
     await page.getByRole('button',{name:'交易记录',exact:true}).first().click();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'trades overflow at '+width);
-    if(width===1280)await page.screenshot({path:'ui-screenshots/desktop-trades.png',fullPage:true});
+    if(width===1280){await page.locator('[data-trade="'+modern.id+'"]').click();await page.locator('#side-detail').waitFor();await page.screenshot({path:'ui-screenshots/desktop-trades.png',fullPage:true});}
   }
   await page.setViewportSize({width:390,height:844});
   await page.getByRole('button',{name:'更多',exact:true}).click();
