@@ -54,7 +54,16 @@ jobs:
           test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num')::int between 170000 and 179999")" = t
           for migration in supabase/migrations/*.sql; do
             echo "Replay $migration"
-            psql -X -v ON_ERROR_STOP=1 -f "$migration"
+            # The captured baseline owns its explicit BEGIN/COMMIT.
+            # Applied Supabase migrations expect one transaction per file.
+            case "$migration" in
+              */20261201143500_tradego2_baseline.sql)
+                psql -X -v ON_ERROR_STOP=1 -f "$migration"
+                ;;
+              *)
+                psql -X -v ON_ERROR_STOP=1 --single-transaction -f "$migration"
+                ;;
+            esac
           done
           for test in release-security-gates trading-cycles cash-transactions mistake-tags review-settings trade-image-metadata storage-policies report-storage trade-strategy-regression trade-review-fields trade-stop-history legacy-strategy-preflight legacy-cleanup-data-gates; do
             echo "Verify $test"
