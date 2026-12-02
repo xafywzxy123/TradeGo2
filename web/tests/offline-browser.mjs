@@ -302,6 +302,24 @@ try {
   await page.locator('#analysis-to').fill('2026-12-01');
   await page.locator('#analysis-reset').click();
   await page.screenshot({path:'ui-screenshots/mobile-analytics.png',fullPage:true});
+  await page.getByRole('button',{name:'日历',exact:true}).click();
+  await page.locator('[data-day="2026-12-01"]').waitFor();
+  assert.equal(await page.locator('[data-day="2026-12-01"] .day-pnl').textContent(),'$30.00');
+  assert.equal(await page.locator('[data-day="2026-12-02"] .day-pnl').count(),0);
+  await page.locator('[data-day="2026-12-01"]').click();
+  assert.equal(await page.locator('#calendar-day-detail .trade-row').count(),3);
+  await page.locator('#calendar-day-detail [data-trade="'+modern.id+'"]').click();
+  await page.getByRole('heading',{name:'交易详情',exact:true}).waitFor();
+  await page.getByRole('button',{name:'关闭',exact:true}).click();
+  await page.screenshot({path:'ui-screenshots/mobile-calendar.png',fullPage:true});
+  await page.locator('[data-calendar-mode="year"]').click();
+  assert.equal(await page.locator('[data-calendar-month]').count(),12);
+  await page.screenshot({path:'ui-screenshots/mobile-calendar-year.png',fullPage:true});
+  await page.locator('[data-calendar-month="2026-12"]').click();
+  await page.getByRole('button',{name:'上个月',exact:true}).click();
+  assert.equal(await page.locator('[data-day="2026-11-01"]').count(),1);
+  await page.getByRole('button',{name:'下个月',exact:true}).click();
+  await page.locator('[data-day="2026-12-01"]').waitFor();
   for(const width of [320,390,820,1280]){
     await page.setViewportSize({width,height:844});
     await page.getByRole('button',{name:'首页',exact:true}).click();
@@ -315,6 +333,10 @@ try {
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'analytics overflow at '+width);
     if(width===820)await page.screenshot({path:'ui-screenshots/tablet-analytics.png',fullPage:true});
     if(width===1280)await page.screenshot({path:'ui-screenshots/desktop-analytics.png',fullPage:true});
+    await page.getByRole('button',{name:'日历',exact:true}).click();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'calendar overflow at '+width);
+    if(width===820)await page.screenshot({path:'ui-screenshots/tablet-calendar.png',fullPage:true});
+    if(width===1280)await page.screenshot({path:'ui-screenshots/desktop-calendar.png',fullPage:true});
   }
   await page.setViewportSize({width:390,height:844});
   await page.getByRole('button',{name:'更多',exact:true}).click();

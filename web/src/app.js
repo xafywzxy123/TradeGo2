@@ -1,4 +1,5 @@
 import './style.css';
+import {calendarMonth,calendarYear,calendarTone} from './calendar-view.js';
 import {filterAnalytics,analysisSeries,behaviorStats} from './analytics-view.js';
 import { dashboardDays, dashboardWindow } from './dashboard.js';
 import { stopTimeline, stopPayload } from './stop-history.js';
@@ -17,7 +18,7 @@ const symbols = ['XAUUSD', 'BTCUSD', 'ETHUSD'];
 const strategyActive = s => s.is_active !== false && !s.deleted_at;
 const strategyDirection = { long: '做多', short: '做空', both: '双向' };
 const cashTypes = { deposit: '存入', withdrawal: '取出', adjustment: '调整' };
-const state = { user: null, workspace: null, cycle: null, page: 'overview', authMode: recoveryLanding ? 'recoveryPending' : 'login', period: 'day', allAnalytics: false, analyticsSymbol: '', analyticsStrategy: '', month: null, day: null, more: false, tradeSymbol: '', tradeDirection: '', tradeResult: '', tradeSearch: '', dashboardRange:'all', dashboardDay:null, tradeSelected:null, tradePage:1, tradePageSize:10, tradeFrom:'', tradeTo:'', analysisScope:'cycle', analysisFrom:'', analysisTo:'', analysisDirection:'', analysisStrategies:[], analysisGroup:'', analysisEquityCycle:null };
+const state = { user: null, workspace: null, cycle: null, page: 'overview', authMode: recoveryLanding ? 'recoveryPending' : 'login', period: 'day', allAnalytics: false, analyticsSymbol: '', analyticsStrategy: '', month: null, day: null, more: false, tradeSymbol: '', tradeDirection: '', tradeResult: '', tradeSearch: '', dashboardRange:'all', dashboardDay:null, tradeSelected:null, tradePage:1, tradePageSize:10, tradeFrom:'', tradeTo:'', analysisScope:'cycle', analysisFrom:'', analysisTo:'', analysisDirection:'', analysisStrategies:[], analysisGroup:'', analysisEquityCycle:null, calendarMode:'month' };
 let recoveryUserId = null;
 const recovering = () => state.authMode.startsWith('recovery');
 let loadVersion = 0;
@@ -279,8 +280,9 @@ function render() {
   const equityCycles=state.analysisScope==='cycle'?(cycle?[cycle]:[]):cycles;
   const equityCycle=equityCycles.find(c=>c.id===state.analysisEquityCycle)??equityCycles[0];
   const equityRows=state.page==='analytics'&&equityCycle?dashboardDays(equityCycle.initial_capital,trades.filter(t=>t.cycle_id===equityCycle.id&&!t.deleted_at),cash.filter(c=>c.cycle_id===equityCycle.id)).filter(r=>state.analysisScope!=='date'||((!state.analysisFrom||r.day>=state.analysisFrom)&&(!state.analysisTo||r.day<=state.analysisTo))):[];
-  const currentMonth = serverInput(new Date().toISOString()).slice(0, 7);
-  const latestTrade = live.find(t => t.closed_at);
+  const today=serverInput(new Date().toISOString()).slice(0,10);
+  const currentMonth = today.slice(0, 7);
+  const latestTrade = [...live].filter(t=>t.closed_at).sort((a,b)=>Date.parse(b.closed_at)-Date.parse(a.closed_at))[0];
   const month = state.month ?? (latestTrade ? tradeDay(latestTrade).slice(0, 7) : currentMonth);
   root.innerHTML = `<header class="top"><div class="top-inner">${brand}<div class="top-actions">
     ${pwaControls}<span class="sync-status ${entries.length?'sync-pending':''}" aria-live="polite">${entries.length?'待同步 '+entries.length+' 笔':syncedAt?'已同步 · '+serverInput(syncedAt.toISOString()).slice(5).replace('T',' '):'云端已连接'}</span><button id="refresh">刷新</button><button id="signout">退出</button></div></div></header>
@@ -298,7 +300,7 @@ function render() {
     ${state.page === 'funds' ? renderFunds(cycle, account, flows, points.at(-1).equity) :
     state.page === 'library' ? renderLibrary(strategies, tags) :
     state.page === 'analytics' ? renderAnalytics(analysisTrades, strategies, tags, equityCycles, equityCycle, equityRows) :
-    state.page === 'calendar' ? renderCalendar(live, month, state.day) :
+    state.page === 'calendar' ? renderCalendar(live, month, state.day, today) :
     state.page === 'reports' ? renderReports(cycle) : state.page==='overview'?'': state.page==='trades'?renderTradePage(pageTrades,selectedTrade,filtered.length,pageCount): `<section class="card"><div class="section-head"><h2>${recycled ? '已删除交易' : state.page === 'overview' ? '最近交易' : '全部交易'}</h2>
       <span class="muted">${recycled ? trades.filter(t => t.deleted_at).length : state.page==='trades'?filtered.length:live.length} 笔${state.page==='overview'?'<button class="text-link" data-page="trades">查看全部</button>':''}</span></div>
       ${renderTable(recycled ? trades.filter(t => t.deleted_at) : state.page === 'overview' ? live.slice(0, 5) : filtered, recycled)}</section>`}
@@ -351,18 +353,23 @@ function render() {
   root.querySelectorAll('[data-analysis-group]').forEach(button=>button.onclick=()=>{state.analysisGroup=button.dataset.analysisGroup;render();root.querySelector('#analysis-group-detail')?.scrollIntoView({block:'nearest'});});
   const groupSelect=root.querySelector('#analysis-group-select');if(groupSelect)groupSelect.onchange=()=>{state.analysisGroup=groupSelect.value;render();root.querySelector('#analysis-group-select')?.focus();};
   root.querySelectorAll('[data-analysis-jump]').forEach(button=>button.onclick=()=>document.getElementById(button.dataset.analysisJump)?.scrollIntoView({block:'start'}));
-  function changeMonth(value) {
-    state.month = value;
-    state.day = null;
-    render();
+  function changeMonth(value,day=null) {
+    state.month=value;state.day=day;const y=scrollY;render();window.scrollTo(0,y);
   }
-  bind('#month-prev', () => changeMonth(shiftMonth(month, -1)));
-  bind('#month-next', () => changeMonth(shiftMonth(month, 1)));
-  bind('#month-current', () => changeMonth(currentMonth));
-  root.querySelectorAll('[data-day]').forEach(button => button.onclick = () => {
-    state.day = button.dataset.day;
-    render();
-    root.querySelector('[data-day="' + state.day + '"]')?.focus();
+  bind('#month-prev',()=>changeMonth(shiftMonth(month,state.calendarMode==='year'?-12:-1)));
+  bind('#month-next',()=>changeMonth(shiftMonth(month,state.calendarMode==='year'?12:1)));
+  bind('#month-current',()=>{state.calendarMode='month';changeMonth(currentMonth,today);});
+  root.querySelectorAll('[data-calendar-mode]').forEach(button=>button.onclick=()=>{
+    state.calendarMode=button.dataset.calendarMode;state.month=month;state.day=null;render();
+  });
+  root.querySelectorAll('[data-calendar-month]').forEach(button=>button.onclick=()=>{
+    state.calendarMode='month';changeMonth(button.dataset.calendarMonth);
+    root.querySelector('.calendar-main')?.scrollIntoView({block:'start'});
+  });
+  root.querySelectorAll('[data-day]').forEach(button=>button.onclick=()=>{
+    state.day=button.dataset.day;state.month=month;render();
+    root.querySelector('[data-day="'+state.day+'"]')?.focus({preventScroll:true});
+    root.querySelector('#calendar-day-detail')?.scrollIntoView({block:'nearest'});
   });
   bind('#signout', async () => {
     const userId = state.user.id;
@@ -497,7 +504,7 @@ function renderAnalytics(trades,strategies,tags,equityCycles,equityCycle,equityR
  const equityPicker=equityCycles.length?'<label class="chart-day-label">资金曲线周期<select id="analysis-equity-cycle">'+equityCycles.map(c=>'<option value="'+html(c.id)+'" '+(c.id===equityCycle?.id?'selected':'')+'>'+html(title(c))+'</option>').join('')+'</select></label>':'';
  const hold=b.duration==null?'—':b.duration>=86400000?(b.duration/86400000).toFixed(2)+' 天':(b.duration/3600000).toFixed(2)+' 小时';
  const directionRows=['long','short'].map(dir=>{const set=trades.filter(t=>t.direction===dir),s=tradeStatistics(set);return '<li><span>'+(dir==='long'?'做多':'做空')+' · '+set.length+' 笔 · 胜率 '+rateText(s.winRate)+'</span><strong class="'+pnlTone(s.net)+'">'+money(s.net)+'</strong></li>';}).join('');
- return filters+nav+'<div id="analysis-overview">'+cardMetrics+extra+'<section class="card analysis-trend"><div class="section-head"><h2>净盈亏走势</h2>'+period+'</div><p class="muted chart-note">'+summary.wins+' 盈 · '+summary.losses+' 亏 · '+summary.breakeven+' 保本 · 最近最多30组（周一为周起点）'+(missing?' · '+missing+' 笔无平仓时间仅计入汇总':'')+'</p><div class="analysis-legend"><span class="legend-blue">分组净盈亏</span><span class="legend-gold">累计净盈亏</span></div>'+trendSvg(groups,'cumulative',{bars:true,label:'分组净盈亏与累计净盈亏'})+groupSelector+'</section>'+
+ return filters+nav+'<div id="analysis-overview">'+cardMetrics+extra+'<section class="card analysis-trend"><div class="section-head"><h2>净盈亏走势</h2>'+period+'</div><p class="muted chart-note">'+summary.wins+' 盈 · '+summary.losses+' 亏 · '+summary.breakeven+' 保本 · 最近最多 30 组（周一为周起点）'+(missing?' · '+missing+' 笔无平仓时间仅计入汇总':'')+'</p><div class="analysis-legend"><span class="legend-blue">盈利组</span><span class="legend-red">亏损组</span><span class="legend-gray">保本组</span><span class="legend-gold">累计净盈亏</span></div>'+trendSvg(groups,'cumulative',{bars:true,label:'分组净盈亏与累计净盈亏'})+groupSelector+'</section>'+
  (rows?'<section id="analysis-group-detail" class="card"><h2>'+html(rows.key)+' 对应交易 · '+rows.count+' 笔</h2>'+renderTable(rows.trades,false)+'</section>':'')+
  '<div class="analysis-curve-grid"><section class="card"><h2>资金变化曲线</h2><p class="muted chart-note">实际周期权益，包含全部正式交易及资金流水；仅按周期、日期限制，不按品种／方向／策略过滤。不拼接不同周期本金。</p>'+equityPicker+trendSvg(equityRows.slice(-90),'equity',{label:'实际资金变化曲线'})+'</section><section class="card"><h2>回撤曲线</h2><p class="muted chart-note">筛选交易累计净盈亏至历史峰值的回撤，各组期末值；不含存取款，缺平仓时间仅计入总最大回撤。</p>'+trendSvg(groups,'drawdown',{label:'分组期末回撤曲线'})+'</section></div></div>'+
  '<div class="analysis-details"><div id="analysis-symbols">'+renderDistribution(trades)+renderSymbolBreakdown(trades)+'</div><div id="analysis-strategies-section">'+rank+renderStrategyBreakdown(trades,strategies)+'</div></div>'+
@@ -539,24 +546,43 @@ function renderStrategyBreakdown(trades, strategies) {
       </div><strong class="${g.net > 0 ? 'positive' : g.net < 0 ? 'negative' : ''}">${money(g.net)}</strong></li>`).join('')}</ul>` : '<div class="empty">暂无策略统计</div>'}</section>`;
 }
 
-function renderCalendar(trades, month, chosen) {
-  const days = calendarDays(month);
-  const daily = new Map(groupTrades(trades, 'day').map(group => [group.key, group]));
-  const selected = chosen ? trades.filter(trade => tradeDay(trade) === chosen) : [];
-  return `<section class="card"><div class="section-head"><h2>${month.replace('-', ' 年 ')} 月</h2>
-    <div class="cycle-actions"><button id="month-prev" aria-label="上个月">‹</button><button id="month-current">本月</button>
-    <button id="month-next" aria-label="下个月">›</button></div></div>
-    <div class="calendar-grid">${['一','二','三','四','五','六','日'].map(d => `<span class="weekday">${d}</span>`).join('')}
-    ${'<span></span>'.repeat(days.padding)}
-    ${days.days.map(day => {
-      const group = daily.get(day);
-      const tone = group?.net > 0 ? 'gain-day' : group?.net < 0 ? 'loss-day' : '';
-      return `<button class="calendar-day ${tone}" data-day="${day}" aria-pressed="${chosen === day}"
-        aria-label="${day}${group ? ' · ' + group.count + ' 笔 · ' + money(group.net) : ' · 无交易'}">
-        <span>${Number(day.slice(-2))}</span>${group ? `<small>${money(group.net)}</small>` : ''}</button>`;
-    }).join('')}</div></section>
-    ${chosen ? `<section class="card"><div class="section-head"><h2>${chosen}</h2><span class="muted">${selected.length} 笔</span></div>
-      ${renderTable(selected, false, '当天没有交易')}</section>` : ''}`;
+function calendarMetrics(rows,stats,profitDays,lossDays,flatDays,label){
+ return metricCards([
+  [label+'净盈亏',money(stats.net),pnlTone(stats.net),'↗'],
+  ['交易笔数',rows.length,'','▥'],
+  ['胜率',rateText(stats.winRate),'','◉'],
+  ['PF',pfText(stats.profitFactor),'','∑']
+ ],'calendar-metrics')+'<div class="calendar-day-counts"><span class="positive">盈利日 <b>'+profitDays+'</b></span><span class="negative">亏损日 <b>'+lossDays+'</b></span><span class="neutral">保本日 <b>'+flatDays+'</b></span></div>';
+}
+function compactCalendarMoney(value){
+ // Exact cents remain in title, aria label and daily details. Compact only large amounts.
+ const n=Number(value);
+ return Math.abs(n)<1000?money(n):new Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:2,style:'currency',currency:'USD'}).format(n);
+}
+function renderCalendar(trades,month,chosen,today){
+ const data=calendarMonth(trades,month);
+ const annual=state.calendarMode==='year';
+ const year=month.slice(0,4);
+ const yearData=annual?calendarYear(trades,year):[];
+ const missing=trades.filter(t=>!tradeDay(t)).length;
+ const selected=chosen?data.rows.filter(t=>tradeDay(t)===chosen):[];
+ const controls='<div class="calendar-mode range-tabs" aria-label="日历视图">'+[['month','月视图'],['year','年度视图']].map(([id,label])=>'<button data-calendar-mode="'+id+'" aria-pressed="'+(state.calendarMode===id)+'">'+label+'</button>').join('')+'</div>'+
+ '<div class="calendar-navigation"><button id="month-prev" aria-label="'+(annual?'上一年':'上个月')+'">‹</button><h2>'+ (annual?year+' 年':year+' 年 '+Number(month.slice(5))+' 月')+'</h2><button id="month-next" aria-label="'+(annual?'下一年':'下个月')+'">›</button><button id="month-current">回到今天</button></div>';
+ const legend='<div class="calendar-legend" aria-label="热力图图例"><span><i class="gain-day heat-3"></i>盈利</span><span><i class="loss-day heat-3"></i>亏损</span><span><i class="flat-day"></i>保本</span><span><i class="no-trade"></i>无交易</span></div>';
+ const weekdays=['一','二','三','四','五','六','日'].map(d=>'<span class="weekday">'+d+'</span>').join('');
+ const monthGrid='<div class="calendar-grid">'+weekdays+'<span class="calendar-padding"></span>'.repeat(data.padding)+data.days.map(day=>{
+   const g=data.groups.get(day);const label=day+(g?' · '+money(g.net)+' · '+g.count+' 笔 · 胜率 '+rateText(g.winRate):' · 无交易');
+   return '<button class="calendar-day '+calendarTone(g,data.maximum)+(day===today?' calendar-today':'')+'" data-day="'+day+'" aria-pressed="'+(chosen===day)+'" aria-label="'+html(label)+'" title="'+html(label)+'"><span class="day-number">'+Number(day.slice(-2))+'</span>'+
+    (g?'<strong class="day-pnl">'+compactCalendarMoney(g.net)+'</strong><small>'+g.count+' 笔</small><small>'+rateText(g.winRate)+'</small>':'')+'</button>';
+ }).join('')+'</div>';
+ const yearRows=yearData.flatMap(d=>d.rows),yearStats=annual?tradeStatistics(yearRows):null;
+ const yearGrid='<div class="calendar-year-grid">'+yearData.map(m=>'<button class="calendar-month-card" data-calendar-month="'+m.month+'" aria-label="'+m.month+' · '+money(m.stats.net)+' · '+m.count+' 笔"><span class="month-card-title">'+Number(m.month.slice(5))+' 月 <b class="'+pnlTone(m.stats.net)+'">'+(m.count?compactCalendarMoney(m.stats.net):'—')+'</b></span><span class="mini-calendar">'+('<i class="mini-padding"></i>'.repeat(m.padding))+m.days.map(day=>'<i class="'+calendarTone(m.groups.get(day),m.maximum)+'" aria-hidden="true"></i>').join('')+'</span><small>'+(m.count?m.count+' 笔 · 胜率 '+rateText(m.stats.winRate):'无交易')+'</small></button>').join('')+'</div>';
+ const summary=annual?calendarMetrics(yearRows,yearStats,yearData.reduce((n,m)=>n+m.profitDays,0),yearData.reduce((n,m)=>n+m.lossDays,0),yearData.reduce((n,m)=>n+m.flatDays,0),'本年'):calendarMetrics(data.rows,data.stats,data.profitDays,data.lossDays,data.flatDays,'本月');
+ const detail=chosen&&!annual?'<section class="card calendar-detail" id="calendar-day-detail"><div class="section-head"><h2>'+html(chosen)+' 当日交易</h2><span class="muted">'+selected.length+' 笔</span></div>'+
+ (selected.length?metricCards([['当天净盈亏',money(tradeStatistics(selected).net),pnlTone(tradeStatistics(selected).net)],['胜率',rateText(tradeStatistics(selected).winRate)],['PF',pfText(tradeStatistics(selected).profitFactor)]],'daily-metrics'):'')+
+ renderTable(selected,false,'当天没有交易')+'</section>':'';
+ return '<div class="calendar-layout"><section class="card calendar-main">'+controls+'<p class="muted chart-note">当前所选交易周期 · MT5 UTC+2 · 按平仓日归属</p>'+summary+legend+(annual?yearGrid:monthGrid)+
+ '<p class="muted chart-note">'+(annual?'点击月份进入月历。':'点击日期查看完整交易；色深按本月最大绝对净盈亏归一。')+(missing?' · '+missing+' 笔无平仓时间，仅计入其他汇总。':'')+'</p></section>'+detail+'</div>';
 }
 
 function renderReports(cycle) {
@@ -1198,7 +1224,7 @@ client.auth.onAuthStateChange((event, session) => {
     state.cycle = null;
     state.page = 'overview';
     state.dashboardRange='all';state.dashboardDay=null;pageScroll.clear();syncedAt=null;state.tradeSelected=null;state.tradePage=1;state.tradeSymbol=state.tradeDirection=state.tradeResult=state.tradeSearch=state.tradeFrom=state.tradeTo='';
-    state.month = state.day = null;
+    state.month = state.day = null;state.calendarMode='month';
     state.analyticsSymbol = state.analyticsStrategy = '';
     state.allAnalytics = false;state.analysisScope='cycle';state.analysisFrom=state.analysisTo=state.analysisDirection=state.analysisGroup='';state.analysisStrategies=[];state.analysisEquityCycle=null;
     if (dialog.open) dialog.close();
