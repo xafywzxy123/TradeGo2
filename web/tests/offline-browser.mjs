@@ -33,7 +33,7 @@ try {
     Object.defineProperty(navigator,'share',{configurable:true,value:async data=>{window.__sharedPdf={name:data.files[0].name,type:data.files[0].type,size:data.files[0].size};}});
   });
   page.on('pageerror', error => console.error('Browser error:', error.message));
-  await context.route('https://bdzujkqrlfaafpqapwbo.supabase.co/**', async route => {
+  const handleCloud = async route => {
     const request = route.request();
     const url = new URL(request.url());
     const send = json => route.fulfill({json});
@@ -41,6 +41,10 @@ try {
       return send({access_token:token,refresh_token:'fixture-refresh',token_type:'bearer',expires_in:3600,expires_at:expiresAt,user});
     }
     if (url.pathname.endsWith('/auth/v1/user')) return send(user);
+    if (url.pathname.endsWith('/logout')) {
+      assert.equal(url.searchParams.get('scope'),'local');
+      return route.fulfill({status:204,body:''});
+    }
     if (url.pathname.endsWith('/accounts')) return send([account]);
     if (url.pathname.endsWith('/trading_cycles')) return send([cycle]);
     if (url.pathname.endsWith('/strategies')) return send(strategies);
@@ -93,7 +97,8 @@ try {
       return send(key ? [...cloud.values()].filter(row => row.id === key) : [...cloud.values()]);
     }
     return send([]);
-  });
+  };
+  await context.route('https://bdzujkqrlfaafpqapwbo.supabase.co/**',handleCloud);
   await page.goto('http://127.0.0.1:4173/');
   await page.getByLabel('邮箱').fill(user.email);
   await page.getByLabel('密码',{exact:true}).fill('test-password');
@@ -131,6 +136,21 @@ try {
   assert.equal(cloud.size,0);
   await page.reload();
   await page.getByText('XAUUSD · $25.00',{exact:true}).waitFor();
+  // Repeat cold navigation without a network. Closing the page exercises a new document
+  // rather than only the reload path; the persistent browser context remains the same.
+  for(let attempt=0;attempt<2;attempt++){
+    await page.reload();
+    await page.getByRole('heading',{name:'离线交易录入'}).waitFor();
+    await page.getByText('XAUUSD · $25.00',{exact:true}).waitFor();
+    assert.equal(cloud.size,0);
+  }
+  const reopened=await context.newPage();
+  try{
+    await reopened.goto('http://127.0.0.1:4173/');
+    await reopened.getByRole('heading',{name:'离线交易录入'}).waitFor();
+    await reopened.getByText('XAUUSD · $25.00',{exact:true}).waitFor();
+  }finally{await reopened.close();}
+  console.log('PASS: repeated offline reloads and new document with persisted queue');
   const legacyId = await page.evaluate(({userId,strategyId}) => {
     const prefix = 'tradego2:offline:' + userId + ':trade:';
     const key = Object.keys(localStorage).find(k => k.startsWith(prefix));
@@ -176,6 +196,30 @@ try {
   assert.equal([...stops.values()][0].stop_price,'2506');
   await page.getByRole('button',{name:'关闭',exact:true}).click();
   console.log('PASS: offline PWA reload, persisted trade, reconnect and response-loss deduplication');
+  // Independent storage context represents a second device; both use the same mocked cloud.
+  const secondContext=await browser.newContext({viewport:{width:820,height:1180}});
+  try{
+    await secondContext.route('https://bdzujkqrlfaafpqapwbo.supabase.co/**',handleCloud);
+    const second=await secondContext.newPage();
+    await second.goto('http://127.0.0.1:4173/');
+    await second.getByLabel('邮箱').fill(user.email);
+    await second.getByLabel('密码',{exact:true}).fill('test-password');
+    await second.getByRole('button',{name:'登录',exact:true}).click();
+    await second.getByRole('cell',{name:'$25.00',exact:true}).waitFor();
+    assert.equal(await second.evaluate(()=>Object.keys(localStorage).filter(k=>k.includes(':trade:')).length),0);
+    assert.equal(cloud.size,2);
+    assert.equal(insertRequests,2);
+    await second.locator('[data-trade="'+modern.id+'"]').click();
+    await second.getByText('交易计划与复盘（选填）',{exact:true}).click();
+    assert.equal(await second.locator('[name=trade_plan]').inputValue(),'测试交易计划');
+    await second.getByRole('button',{name:'关闭',exact:true}).click();
+    await second.getByRole('button',{name:'退出',exact:true}).click();
+    await second.getByRole('heading',{name:'登录',exact:true}).waitFor();
+    await page.getByRole('button',{name:'刷新',exact:true}).click();
+    await page.getByRole('cell',{name:'$25.00',exact:true}).waitFor();
+    assert.equal(insertRequests,2);
+    console.log('PASS: independent browser context receives synchronized trade and local sign-out preserves first context');
+  }finally{await secondContext.close();}
 
   // Export real browser-generated files, not mocked file bytes. Only the cloud API is mocked.
   strategies[1].is_active = false;

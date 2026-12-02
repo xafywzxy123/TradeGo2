@@ -313,7 +313,7 @@ function render() {
   });
   bind('#signout', async () => {
     const userId = state.user.id;
-    const { error } = await client.auth.signOut();
+    const { error } = await client.auth.signOut({scope:'local'});
     if (!error) storeFor(userId).clearSnapshot();
     if (error) workspaceError(error);
   });
