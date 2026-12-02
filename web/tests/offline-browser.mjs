@@ -373,6 +373,7 @@ try {
   await page.locator('.analysis-details').waitFor();
   assert.equal(await page.locator('.analysis-kpis .metric').count(),6);
   assert.equal(await page.locator('.analysis-extra .metric').count(),4);
+  assert.equal(await page.locator('#sequence-quality .chronology-metrics .metric').count(),6);
   await page.locator('#analysis-symbol').selectOption('BTCUSD');
   assert.equal(await page.locator('.analysis-kpis .metric').first().locator('strong').textContent(),'-$5.00');
   await page.locator('#analysis-direction').selectOption('short');
