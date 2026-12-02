@@ -39,11 +39,11 @@ self.addEventListener('fetch', event => {
   }
   if (entryAssets.has(url.href) || url.pathname.startsWith(new URL('assets/',scope).pathname)) {
     event.respondWith((async () => {
-      const active = await (await caches.open(cacheName)).match(request);
+      const active = await (await caches.open(cacheName)).match(url.href,{ignoreVary:true});
       if(active)return active;
       // Only inspect this project's versioned caches for older hashed assets.
       for(const key of (await caches.keys()).filter(k=>k.startsWith(prefix)&&k!==cacheName).reverse()){
-        const previous=await (await caches.open(key)).match(request);
+        const previous=await (await caches.open(key)).match(url.href,{ignoreVary:true});
         if(previous)return previous;
       }
       return fetch(request);

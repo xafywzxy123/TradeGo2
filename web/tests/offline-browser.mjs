@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir, rename } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { PDFDocument } from 'pdf-lib';
 
@@ -23,6 +23,7 @@ const reportObjects = new Map();
 const reportWrites = [];
 const stops = new Map();
 
+const hiddenAssets=[];
 const browser = await chromium.launch();
 try {
   const context = await browser.newContext({viewport:{width:390,height:844}});
@@ -229,7 +230,16 @@ try {
 
   // Simulate a newer Pages deployment removing the old lazy assets after installation.
   // Installed release must still serve its own PDF module and font from CacheStorage.
-  await context.route(/\/assets\/(?:pdf-report-.*\.js|.*\.ttf)$/,route=>route.abort('failed'));
+  // Remove files from the real Vite preview server instead of using Playwright
+  // routing, which can intercept a request before the service worker cache.
+  for(const name of await readdir('dist/assets')){
+    if((name.startsWith('pdf-report-') && name.endsWith('.js')) || name.endsWith('.ttf')){
+      const path='dist/assets/'+name;
+      await rename(path,path+'.test-hidden');
+      hiddenAssets.push(path);
+    }
+  }
+  assert.equal(hiddenAssets.length,2,'expected PDF module and font fixtures');
   // Export real browser-generated files, not mocked file bytes. Only the cloud API is mocked.
   strategies[1].is_active = false;
   for (const row of cloud.values()) {
@@ -328,5 +338,6 @@ try {
   console.log('PASS: PDF-only reports, unique trade totals, all/date/cycle scopes and mocked PDF overwrite/readback');
 
 } finally {
-  await browser.close();
+  try{for(const path of hiddenAssets)await rename(path+'.test-hidden',path);}
+  finally{await browser.close();}
 }
