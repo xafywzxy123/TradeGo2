@@ -40,6 +40,18 @@ export async function verifyPostCandidate({admin,make,key,ok,login,fixtures,clie
  assert.equal(ok(await b.from('trade_stop_history').select('id').eq('trade_id',tradeId),'stop read').length,1);
  assert.equal(ok(await b.from('trade_strategies').select('trade_id').eq('trade_id',tradeId),'strategy read').length,1);
  assert.equal(ok(await b.from('trade_mistake_tags').select('trade_id').eq('trade_id',tradeId),'tag read').length,1);
+ const snap=async ()=>ok(await a.rpc('my_tradego_workspace_snapshot',{p_include_details:true}),'report source snapshot');
+ const snapshot=await snap();
+ assert.equal(snapshot.snapshot.details[tradeId].images[0].storage_path,path);
+ assert.equal(snapshot.snapshot.details[tradeId].stops.length,1);
+ assert.deepEqual(snapshot.snapshot.trades.find(t=>t.id===tradeId).strategy_ids,[strategy.id]);
+ assert.deepEqual(snapshot.snapshot.trades.find(t=>t.id===tradeId).mistake_tag_ids,[tags[0].id]);
+ const image= snapshot.snapshot.details[tradeId].images[0];
+ ok(await b.from('trade_images').update({caption:'changed report source'}).eq('id',image.id).eq('version',image.version).select('id').single(),'change image metadata');
+ const changed=await snap();
+ assert.notEqual(changed.fingerprint,snapshot.fingerprint);
+ assert.equal(changed.snapshot.details[tradeId].images[0].caption,'changed report source');
+ console.log('PASS: atomic report metadata snapshot and fingerprint detects attachment change');
  ok(await a.from('user_settings').update({optional_security_email:false}).eq('user_id',fixture.id),'settings update');
  const switched=ok(await a.rpc('switch_trading_cycle',{p_cycle_id:cycleId,p_capital_mode:'carry'}),'switch cycle');
  assert.equal(Number(switched.archived_cycle.ending_capital),119);

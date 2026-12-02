@@ -90,4 +90,36 @@ export async function verifyFinancialApi({admin,make,key,ok,login,fixtures,clien
  const reset=await create('reset');
  assert.equal(ok(await b.from('trading_cycles').select(financialColumns.cycles).eq('id',reset).single(),'reset read').initial_capital,'100.00');
  console.log('PASS: real isolated financial API exact decimal text, generated R, two sessions, recycle/restore, archived equity, carry and negative reset');
+ const snap=async (c,include=true)=>ok(await c.rpc('my_tradego_workspace_snapshot',{p_include_details:include}),'atomic workspace');
+ const first=await snap(a);assert.match(first.fingerprint,/^[0-9a-f]{64}$/);
+ assert.deepEqual(await snap(b),first);
+ assertFinancialWorkspace(first.snapshot);
+ assert.equal(first.snapshot.account.id,account.id);
+ assert.equal(first.snapshot.cycles.find(c=>c.id===cycleId).ending_capital,'160.00');
+ assert.equal(first.snapshot.trades.find(t=>t.id===ids[0]).r_multiple,'3.0000');
+ assert.equal(first.snapshot.trades.find(t=>t.id===extra).deleted_at!=null,true);
+ assert.equal(Object.hasOwn(first.snapshot.details,extra),false);
+ assert.equal(first.snapshot.details[ids[0]].stops.length,1);
+ assert.equal(typeof first.snapshot.details[ids[0]].stops[0].stop_price,'string');
+ assert.equal((await snap(b,false)).snapshot.details,null);
+ const foreign=await snap(other);
+ assert.notEqual(foreign.snapshot.account.id,account.id);
+ assert.ok(!foreign.snapshot.trades.some(t=>ids.includes(t.id)));
+ assert.equal(Object.hasOwn(foreign.snapshot.details,ids[0]),false);
+ assert((await make(key).rpc('my_tradego_workspace_snapshot',{p_include_details:true})).error,'anonymous snapshot accepted');
+ assert((await a.rpc('my_tradego_workspace_snapshot',{p_include_details:null})).error,'null scope accepted');
+ // More rows than the ordinary REST pagination size, including precise amounts.
+ const bulk=Array.from({length:260},()=>({id:randomUUID(),account_id:account.id,cycle_id:reset,symbol_code:'BTCUSD',direction:'long',final_net_pnl:'0.01',initial_risk_amount:'0.03'}));
+ ok(await a.from('trades').insert(bulk),'atomic snapshot bulk fixture');
+ const large=await snap(b);
+ assert.notEqual(large.fingerprint,first.fingerprint);
+ assert.equal(large.snapshot.trades.filter(t=>t.cycle_id===reset).length,260);
+ assert.equal(tradeStatistics(large.snapshot.trades.filter(t=>t.cycle_id===reset)).net,2.6);
+ assert.ok(large.snapshot.trades.filter(t=>t.cycle_id===reset).every(t=>t.final_net_pnl==='0.01'&&t.r_multiple==='0.3333'));
+ assert.deepEqual(await snap(a),large);
+ const session=ok(await b.rpc('list_my_login_sessions'),'snapshot B session').find(s=>s.is_current);
+ ok(await a.rpc('revoke_my_other_tradego_session',{p_session_id:session.session_id}),'snapshot revoke B');
+ assert((await b.rpc('my_tradego_workspace_snapshot',{p_include_details:true})).error,'revoked snapshot accepted');
+ assert.deepEqual(await snap(a),large);
+ console.log('PASS: atomic SQL workspace snapshot, exact decimals, 260 additional rows, account isolation, revoked and anonymous denial');
 }
