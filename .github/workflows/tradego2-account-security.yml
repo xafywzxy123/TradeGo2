@@ -87,6 +87,10 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/tests/durable-cleanup-candidate.sql
           psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/tests/final-cleanup-candidate.sql
           psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/tests/report-revision-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/tests/cleanup-worker-candidate.sql
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c 'select enabled from tradego_session_api.cleanup_control where singleton')" = f
+          # Enable only in this disposable runner.
+          psql -X -v ON_ERROR_STOP=1 -c 'update tradego_session_api.cleanup_control set enabled=true where singleton'
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

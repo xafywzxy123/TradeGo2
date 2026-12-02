@@ -8,11 +8,16 @@ CREATE TABLE tradego_session_api.trade_cleanup_jobs(
 );
 ALTER TABLE tradego_session_api.trade_cleanup_jobs ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON tradego_session_api.trade_cleanup_jobs FROM PUBLIC,anon,authenticated,service_role;
+CREATE TABLE tradego_session_api.cleanup_control(singleton boolean PRIMARY KEY CHECK(singleton), enabled boolean NOT NULL DEFAULT false);
+INSERT INTO tradego_session_api.cleanup_control(singleton) VALUES(true);
+ALTER TABLE tradego_session_api.cleanup_control ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON tradego_session_api.cleanup_control FROM PUBLIC,anon,authenticated,service_role;
 CREATE FUNCTION tradego_session_api.lock_trade_cleanup(p_trade_id uuid,p_expected_version integer,p_confirm text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path=''
 AS $$
 DECLARE t public.trades%ROWTYPE; existing tradego_session_api.trade_cleanup_jobs%ROWTYPE; plan jsonb;
 BEGIN
+ IF NOT EXISTS(SELECT 1 FROM tradego_session_api.cleanup_control WHERE singleton AND enabled) THEN RAISE EXCEPTION 'Permanent deletion disabled' USING ERRCODE='42501'; END IF;
  IF NOT tradego_session_api.allowed() OR p_confirm IS DISTINCT FROM 'PERMANENT_DELETE' THEN
   RAISE EXCEPTION 'Valid session and explicit confirmation required' USING ERRCODE='42501';
  END IF;

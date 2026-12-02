@@ -123,6 +123,7 @@ try{
    console.log('PASS: archived image cleanup rejected');
    await import('./isolated-email-change.mjs').then(m=>m.verifyEmailChange({make,key,admin,fixture:fixtures[1],login,ok}));
    await import('./isolated-durable-cleanup.mjs').then(m=>m.verifyDurableCleanup({a,admin,other,anon,fixture:fixtures[0],account,payload,ok,make,key,login,clients}));
+   await import('./isolated-cleanup-worker.mjs').then(m=>m.verifyCleanupWorker({a,admin,other,anon,fixture:fixtures[0],account,payload,ok}));
  }
 }finally{
  for(const c of clients)await c.auth.signOut({scope:'local'});

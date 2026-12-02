@@ -100,7 +100,8 @@ export async function verifyDurableCleanup({a,admin,other,anon,fixture,account,p
  assert((await bucket.upload(late,png,{contentType:'image/png'})).error,'late upload after completion');
  assert((await reports.upload(reportPath,reportBytes,{contentType:'application/pdf',upsert:true})).error,'old client regenerated stale report');
  const revision=ok(await a.rpc('my_cycle_report_revision',{p_cycle_id:cycleId}),'new report revision');
- assert.equal(revision,'report-'+tradeId+'.pdf');
+ assert.match(revision,/^report-[0-9a-f-]{36}\.pdf$/);
+ assert.notEqual(revision,'report-'+tradeId+'.pdf','future report path must not derive from public trade ID');
  const newPath=fixture.id+'/'+cycleId+'/'+revision;
  ok(await reports.upload(newPath,reportBytes,{contentType:'application/pdf',upsert:true}),'regenerate current report');
  const replacement=Buffer.from('%PDF-1.4\n% replacement fixture\n%%EOF');

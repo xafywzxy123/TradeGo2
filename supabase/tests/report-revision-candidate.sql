@@ -1,6 +1,8 @@
 -- ISOLATED CANDIDATE. Report revision is a deletion epoch, not proof of PDF content.
 -- Before any cleanup, keep the existing fixed path. After cleanup, use one new path
 -- per epoch; repeated generation overwrites that epoch's object, not a history list.
+-- Random private epoch, not predictable from the public trade ID.
+ALTER TABLE tradego_session_api.trade_cleanup_jobs ADD COLUMN report_epoch uuid NOT NULL DEFAULT gen_random_uuid() UNIQUE;
 CREATE FUNCTION tradego_session_api.report_revision(p_cycle_id uuid) RETURNS text
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=''
 AS $$
@@ -11,7 +13,7 @@ BEGIN
  RAISE EXCEPTION 'Own cycle required' USING ERRCODE='42501'; END IF;
  IF EXISTS(SELECT 1 FROM tradego_session_api.trade_cleanup_jobs j WHERE j.cycle_id=p_cycle_id AND j.user_id=owner AND j.state<>'completed') THEN
  RAISE EXCEPTION 'Cycle report unavailable during cleanup' USING ERRCODE='42501'; END IF;
- SELECT j.trade_id INTO epoch FROM tradego_session_api.trade_cleanup_jobs j
+ SELECT j.report_epoch INTO epoch FROM tradego_session_api.trade_cleanup_jobs j
  WHERE j.cycle_id=p_cycle_id AND j.user_id=owner AND j.state='completed'
  ORDER BY j.completed_at DESC,j.trade_id DESC LIMIT 1;
  RETURN CASE WHEN epoch IS NULL THEN 'report.pdf' ELSE 'report-'||epoch::text||'.pdf' END;
@@ -36,7 +38,7 @@ BEGIN
  IF p_lock THEN PERFORM 1 FROM public.trading_cycles WHERE id=cycle AND user_id=owner FOR UPDATE; END IF;
  IF NOT EXISTS(SELECT 1 FROM tradego_session_api.trade_cleanup_jobs j WHERE j.cycle_id=cycle AND j.user_id=owner) THEN RETURN true; END IF;
  IF EXISTS(SELECT 1 FROM tradego_session_api.trade_cleanup_jobs j WHERE j.cycle_id=cycle AND j.user_id=owner AND j.state<>'completed') THEN RETURN false; END IF;
- SELECT j.trade_id INTO epoch FROM tradego_session_api.trade_cleanup_jobs j WHERE j.cycle_id=cycle AND j.user_id=owner AND j.state='completed'
+ SELECT j.report_epoch INTO epoch FROM tradego_session_api.trade_cleanup_jobs j WHERE j.cycle_id=cycle AND j.user_id=owner AND j.state='completed'
  ORDER BY j.completed_at DESC,j.trade_id DESC LIMIT 1;
  filename:='report-'||epoch::text||'.pdf';
  RETURN p_path=owner::text||'/'||cycle::text||'/'||filename;
@@ -63,7 +65,7 @@ DECLARE j tradego_session_api.trade_cleanup_jobs%ROWTYPE; epoch uuid; imgs jsonb
 BEGIN
  SELECT * INTO j FROM tradego_session_api.trade_cleanup_jobs WHERE trade_id=p_trade_id AND state='completed';
  IF NOT FOUND THEN RAISE EXCEPTION 'Completed cleanup required' USING ERRCODE='42501'; END IF;
- SELECT z.trade_id INTO epoch FROM tradego_session_api.trade_cleanup_jobs z
+ SELECT z.report_epoch INTO epoch FROM tradego_session_api.trade_cleanup_jobs z
  WHERE z.cycle_id=j.cycle_id AND z.user_id=j.user_id AND z.state='completed' ORDER BY z.completed_at DESC,z.trade_id DESC LIMIT 1;
  current_path:=j.user_id::text||'/'||j.cycle_id::text||'/report-'||epoch::text||'.pdf';
  SELECT coalesce(jsonb_agg(o.name ORDER BY o.name),'[]'::jsonb) INTO imgs FROM storage.objects o
