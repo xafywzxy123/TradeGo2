@@ -126,6 +126,7 @@ try{
    await import('./isolated-cleanup-worker.mjs').then(m=>m.verifyCleanupWorker({a,admin,other,anon,fixture:fixtures[0],account,payload,ok}));
    await import('./isolated-post-candidate-compat.mjs').then(m=>m.verifyPostCandidate({admin,make,key,ok,login,fixtures,clients}));
    await import('./isolated-financial-api.mjs').then(m=>m.verifyFinancialApi({admin,make,key,ok,login,fixtures,clients,other}));
+   await import('./isolated-attachment-lifecycle.mjs').then(m=>m.verifyAttachmentLifecycle({admin,make,key,ok,login,fixtures,clients,other}));
  }
 }finally{
  for(const c of clients)await c.auth.signOut({scope:'local'});

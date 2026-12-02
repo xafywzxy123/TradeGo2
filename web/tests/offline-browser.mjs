@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { PDFDocument } from 'pdf-lib';
 import {createHash} from 'node:crypto';
 
-const user = { id:'test-user', email:'offline@example.invalid', aud:'authenticated', app_metadata:{}, user_metadata:{} };
+const user = { id:'00000000-0000-4000-8000-000000000901', email:'offline@example.invalid', aud:'authenticated', app_metadata:{}, user_metadata:{} };
 const account = { id:'test-account', name:'主账户', initial_capital:100, version:1 };
 const cycle = { id:'test-cycle', account_id:account.id, cycle_number:1, initial_capital:100, status:'active' };
 const expiresAt = Math.floor(Date.now() / 1000) + 3600;

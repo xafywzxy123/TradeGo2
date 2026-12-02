@@ -46,21 +46,35 @@ export async function reconcileAttachedTrades(store,binary){
   else if(JSON.stringify(existing.attachmentIds)!==JSON.stringify(bundle.entry.attachmentIds))throw Error('本地截图队列不一致，未删除任何数据。');
  }
 }
-export async function syncAttachedTrade({entry,binary,writeTrade,writeImage,guard}){
+// Detail additions use a separate task UUID, not a new trade UUID.
+export async function persistImageAddition(store,binary,trade,items,taskId){
+ if(!items.length)throw Error('请选择截图。');
+ return persistAttachedTrade(store,binary,{id:taskId,tradeId:trade.id,attachmentOnly:true,queuedAt:new Date().toISOString(),payload:{symbol_code:trade.symbol_code,final_net_pnl:trade.final_net_pnl,cycle_id:trade.cycle_id}},items);
+}
+// Serialize queue marker/bundle changes across tabs where Web Locks is available.
+// RLS and fixed IDs remain the server safety boundary on older browsers.
+export function withAttachmentLock(userId,action){
+ return globalThis.navigator?.locks?globalThis.navigator.locks.request('tradego2-attachment:'+userId,action):action();
+}
+export async function syncAttachedTrade({entry,binary,writeTrade,writeImage,guard,verifyTrade}){
  guard();
- if(!entry.attachmentIds?.length){await writeTrade(entry);return;}
+ if(!entry.attachmentIds?.length){if(entry.attachmentOnly)throw Error('截图补充任务缺少图片。');await writeTrade(entry);return;}
  const bundle=await binary.get(entry.id);
  if(!bundle||JSON.stringify(bundle.entry)!==JSON.stringify(entry)||JSON.stringify(bundle.items.map(i=>i.id))!==JSON.stringify(entry.attachmentIds))
   throw Error('待同步截图缺失或队列不一致，交易任务已保留。');
- await writeTrade(entry);
- for(const item of bundle.items){guard();await writeImage(entry.id,item);}
+ const target=entry.attachmentOnly?entry.tradeId:entry.id;
+ if(!target)throw Error('截图任务缺少关联交易。');
+ if(entry.attachmentOnly){if(!verifyTrade)throw Error('无法校验关联交易。');await verifyTrade(target,entry);}
+ else await writeTrade(entry);
+ for(const item of bundle.items){guard();await writeImage(target,item);}
  guard();
 }
 export function withAttachmentRemoval(store,binary){
  return {...store,remove:async id=>{
   // If interrupted before removing the binary bundle, it will be re-indexed
   // and the identical trade/image UUIDs retried. Never discard blobs first.
+  const marker=store.list().find(t=>t.id===id);
   store.remove(id);
-  await binary.remove(id);
+  try{await binary.remove(id);}catch(error){if(marker)store.put(marker);throw error;}
  }};
 }

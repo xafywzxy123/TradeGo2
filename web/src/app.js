@@ -11,8 +11,8 @@ import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleRepor
 import {makeReportSource,sourceStatusText} from './report-source.js';
 import {SnapshotChangedError} from './snapshot.js';
 import { calendarDays, groupTrades, shiftMonth, strategyBreakdown, strategyIdsOf, symbolBreakdown, tradeDay, tradeStatistics } from './analytics.js';
-import { imageStage, readImages, signImages, stages, uploadImage, uploadQueuedImage, validateImage } from './images.js';
-import {attachmentStore,persistAttachedTrade,reconcileAttachedTrades,syncAttachedTrade,withAttachmentRemoval} from './attachment-queue.js';
+import { imageStage, readImages, signImages, stages, uploadQueuedImage, validateImage } from './images.js';
+import {attachmentStore,persistAttachedTrade,persistImageAddition,reconcileAttachedTrades,syncAttachedTrade,withAttachmentRemoval,withAttachmentLock} from './attachment-queue.js';
 import {newImageFields,bindNewImages} from './new-image-picker.js';
 import { client, readStopHistory, writeStopHistory, deleteStopHistory, readTradeTags, readWorkspace, recoveryLanding, redirectTo, emailChangeLanding, emailChangeRedirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade, writeTradeWithStrategies, writeQueuedTrade } from './data.js';
 import { cashDelta, cashCents, usdCents, sumCents, fromCents, compareTrades, FinancialDataError, curves, money, serverInput, serverTime, summarize } from './metrics.js';
@@ -156,10 +156,16 @@ function syncFor(userId) {
   const task = { userId };
   const store=storeFor(userId),binary=attachmentStore(userId);
   const guard=()=>{if(state.user?.id!==userId)throw Error('请重新登录原账号后同步。');};
-  task.promise = (async()=>{
+  task.promise = withAttachmentLock(userId,async()=>{
     await reconcileAttachedTrades(store,binary);guard();
-    return syncQueuedTrades(withAttachmentRemoval(store,binary),entry=>syncAttachedTrade({entry,binary,guard,writeTrade:e=>writeQueuedTrade(userId,e),writeImage:(id,item)=>uploadQueuedImage(userId,id,item)}));
-  })().finally(() => {
+    const verifyTrade=async(id,entry)=>{
+      const trade=unwrap(await client.from('trades').select('id,cycle_id,deleted_at').eq('id',id).eq('user_id',userId).maybeSingle());
+      if(!trade||trade.deleted_at||trade.cycle_id!==entry.payload.cycle_id)throw Error('关联交易不存在、已删除或周期已变化，截图任务保留。');
+      const cycle=unwrap(await client.from('trading_cycles').select('id,status').eq('id',trade.cycle_id).maybeSingle());
+      if(cycle?.status!=='active')throw Error('关联周期已封存，截图任务保留。');
+    };
+    return syncQueuedTrades(withAttachmentRemoval(store,binary),entry=>syncAttachedTrade({entry,binary,guard,verifyTrade,writeTrade:e=>writeQueuedTrade(userId,e),writeImage:(id,item)=>uploadQueuedImage(userId,id,item)}));
+  }).finally(() => {
     if (pendingSync === task) pendingSync = null;
   });
   pendingSync = task;
@@ -172,7 +178,7 @@ async function refresh() {
   if (!userId || recovering()) return;
   const store = storeFor(userId);
   // Recover a committed binary bundle even if the browser closed before its marker was saved.
-  await reconcileAttachedTrades(store,attachmentStore(userId));
+  await withAttachmentLock(userId,()=>reconcileAttachedTrades(store,attachmentStore(userId)));
   if(version!==loadVersion||state.user?.id!==userId)return;
   if (navigator.onLine) {
     // Only explicit server denial logs this session out. Network/older API failure
@@ -224,9 +230,9 @@ async function refresh() {
 
 function renderPending(entries) {
   if (!entries.length) return '';
-  return `<section class="card"><div class="section-head"><h2>待同步交易</h2>
+  return `<section class="card"><div class="section-head"><h2>${entries.some(e=>e.attachmentOnly)?'待同步交易与截图':'待同步交易'}</h2>
     <button id="retry-sync" ${navigator.onLine ? '' : 'disabled'}>重试同步</button></div>
-    <ul class="catalog">${entries.map(entry => `<li><div><strong>${html(entry.payload.symbol_code)} · ${money(entry.payload.final_net_pnl)}</strong>
+    <ul class="catalog">${entries.map(entry => `<li><div><strong>${html(entry.payload.symbol_code)} · ${entry.attachmentOnly?'补充截图':money(entry.payload.final_net_pnl)}</strong>
       <p class="muted">${entry.attachmentIds?.length?'含 '+entry.attachmentIds.length+' 张截图 · ':''}${html(syncErrors.get(entry.id) || dateText(entry.queuedAt) + ' · 待同步')}</p></div></li>`).join('')}</ul></section>`;
 }
 
@@ -327,7 +333,7 @@ function render() {
   const latestTrade = [...live].filter(t=>t.closed_at).sort((a,b)=>Date.parse(b.closed_at)-Date.parse(a.closed_at))[0];
   const month = state.month ?? (latestTrade ? tradeDay(latestTrade).slice(0, 7) : currentMonth);
   root.innerHTML = `<header class="top"><div class="top-inner">${brand}<div class="top-actions">
-    ${state.page==='settings'?'':pwaControls}<span class="sync-status ${entries.length?'sync-pending':''}" aria-live="polite">${entries.length?'待同步 '+entries.length+' 笔':syncedAt?'已同步 · '+serverInput(syncedAt.toISOString()).slice(5).replace('T',' '):'云端已连接'}</span><button id="refresh">刷新</button><button id="signout">退出</button></div></div></header>
+    ${state.page==='settings'?'':pwaControls}<span class="sync-status ${entries.length?'sync-pending':''}" aria-live="polite">${entries.length?'待同步 '+entries.length+(entries.some(e=>e.attachmentOnly)?' 项':' 笔'):syncedAt?'已同步 · '+serverInput(syncedAt.toISOString()).slice(5).replace('T',' '):'云端已连接'}</span><button id="refresh">刷新</button><button id="signout">退出</button></div></div></header>
     <div class="shell"><nav class="app-nav ${state.more?'more-open':''}" aria-label="页面">${Object.entries(tabs).filter(([id])=>corePages.includes(id)).map(navButton).join('')}<div class="nav-extra-menu">${Object.entries(tabs).filter(([id])=>!corePages.includes(id)).map(navButton).join('')}</div><button class="nav-more" id="more-nav" aria-expanded="${state.more}" ${!corePages.includes(state.page)?'data-active="true"':''}><span class="nav-icon" aria-hidden="true">•••</span><span>更多</span></button></nav>
     <main class="page-${state.page}"><div class="heading"><div><p class="muted">${html(account.name)} · USD</p><h1>${tabs[state.page]}</h1></div>
     <div class="cycle-actions">
@@ -429,7 +435,7 @@ function render() {
     openEditor('清理已同步缓存','<p>仅移除当前账户在本设备的可重新下载的账户、周期和策略快照；不删除云端记录、待同步交易、截图、登录信息或应用离线文件。</p><p>清理后请联网刷新同步再离线使用。存在待同步交易时禁止清理。</p>','确认清理',()=>{
       if(state.user?.id!==userId)throw new Error('账户已切换，请重新操作。');
       if(!navigator.onLine||offlineMode)throw new Error('请联网后再清理。');
-      await reconcileAttachedTrades(storeFor(userId),attachmentStore(userId));
+      await withAttachmentLock(userId,()=>reconcileAttachedTrades(storeFor(userId),attachmentStore(userId)));
       return storeFor(userId).clearSyncedSnapshot();
     },undefined,undefined,undefined,removed=>{render();notice(root.querySelector('main'),removed?'已清理本设备的已同步快照。联网刷新可重新下载。':'没有可清理的已同步快照。');},false);
   });
@@ -521,7 +527,7 @@ function render() {
       }
       openEditor('永久删除检查',summary+'<p>确认其他设备没有待同步交易。提交后将锁定此交易，不能取消或恢复；后台完成后可重新生成该周期 PDF。已下载文件不会被远程擦除。</p><label>输入「永久删除」确认<input name="confirm_delete" autocomplete="off" required></label><label class="check"><input name="devices_synced" type="checkbox" required>我已确认其他设备的待同步交易已处理</label>','确认永久删除',async form=>{
         if(form.get('confirm_delete')!=='永久删除'||!form.has('devices_synced'))throw Error('请完整输入永久删除并确认同步状态。');
-        await reconcileAttachedTrades(storeFor(owner),attachmentStore(owner));
+        await withAttachmentLock(owner,()=>reconcileAttachedTrades(storeFor(owner),attachmentStore(owner)));
         if(state.user?.id!==owner||offlineMode||!navigator.onLine||storeFor(owner).list().length)throw Error('请联网并完成待同步交易后再操作。');
         const result=unwrap(await client.rpc('lock_my_trade_cleanup',{p_trade_id:trade.id,p_expected_version:trade.version,p_confirm:'PERMANENT_DELETE'}));
         if(result.trade_id!==trade.id||!['locked','cleaning','retry','verified'].includes(result.state))throw Error('任务结果未确认，请刷新删除任务状态。');
@@ -579,7 +585,7 @@ function render() {
     try{guard();}catch(error){notice(root.querySelector('main'),error.message,true);return;}
     openEditor('封存周期', `<p>封存「${html(title(cycle))}」后，将结算并锁定本期交易和资金流水。</p><p class="muted">其他设备的离线交易不能由本机自动检测。请先确认所有设备已完成同步。</p><label class="check"><input name="devices_synced" type="checkbox" required>我已确认其他设备没有待同步交易</label>`,
       '确认封存', async form => {
-        await reconcileAttachedTrades(storeFor(owner),attachmentStore(owner));
+        await withAttachmentLock(owner,()=>reconcileAttachedTrades(storeFor(owner),attachmentStore(owner)));
         guard();
         if(!form.has('devices_synced'))throw Error('请确认其他设备已完成同步。');
         return unwrap(await client.rpc('archive_trading_cycle', { p_cycle_id: cycle.id }));
@@ -787,7 +793,7 @@ function settingsRow(label,value,action=''){
 }
 function renderSettings(account,entries){
  const link=(page,label)=>'<button data-page="'+page+'">'+label+' ›</button>';
- const sync=entries.length?'待同步 '+entries.length+' 笔':syncedAt?'最近同步 '+serverInput(syncedAt.toISOString()).replace('T',' ')+' · UTC+2':'尚未完成同步';
+ const sync=entries.length?'待同步 '+entries.length+(entries.some(e=>e.attachmentOnly)?' 项':' 笔'):syncedAt?'最近同步 '+serverInput(syncedAt.toISOString()).replace('T',' ')+' · UTC+2':'尚未完成同步';
  return '<div class="settings-grid"><section class="card settings-section"><h2>账户设置</h2>'+settingsRow('登录邮箱',state.user.email??'—','<button id="settings-email">修改邮箱</button>')+settingsRow('交易账户',account.name)+settingsRow('账户默认初始资金',money(account.initial_capital)+' · USD',link('funds','资金管理'))+'</section>'+
  '<section class="card settings-section"><h2>显示设置</h2>'+settingsRow('主题','深色 · 固定')+settingsRow('语言','简体中文 · 固定')+settingsRow('结算货币','USD · 固定')+'</section>'+
  '<section class="card settings-section"><h2>交易设置</h2>'+settingsRow('交易品种','XAUUSD / BTCUSD / ETHUSD')+settingsRow('交易时间','MT5 UTC+2 · 固定')+settingsRow('交易周期','不限笔数 · 手动封存',link('funds','管理周期'))+'</section>'+
@@ -873,6 +879,8 @@ function bindReports(cycle) {
       if (scope === 'date' && (!start || !end || start > end)) throw new Error('结束日期不能早于开始日期。');
       // Bind the deletion epoch before reading the fresh cloud dataset, never an
       // old offline workspace snapshot. The RPC is intentionally mandatory.
+      await withAttachmentLock(userId,()=>reconcileAttachedTrades(storeFor(userId),attachmentStore(userId)));
+      if(storeFor(userId).list().some(e=>e.attachmentIds?.length))throw Error('本机还有待同步截图，请先完成同步再生成 PDF。');
       const revision=scope==='cycle'?await cycleReportRevision(cycle.id):null;
       const workspace=await readWorkspace({includeDetails:true});
       if(!stillHere())return;
@@ -1142,26 +1150,29 @@ function bindTradeImages(details, trade, active, userId) {
   if (!upload) return;
 
   upload.onclick = async () => {
-    const files = [...fileInput.files];
-    if (!files.length) { notice(details, '请先选择截图。', true); return; }
-    upload.disabled = fileInput.disabled = true;
-    const stage = container.querySelector('[name=image_stage]').value;
-    let uploaded = 0;
-    try {
+    const files=[...fileInput.files];
+    if(!files.length){notice(details,'请先选择截图。',true);return;}
+    if(state.user?.id!==userId){notice(details,'请重新登录原账户。',true);return;}
+    upload.disabled=fileInput.disabled=true;
+    const stage=container.querySelector('[name=image_stage]').value;
+    const id=crypto.randomUUID();
+    let committed=false;
+    try{
       files.forEach(validateImage);
-      for (const file of files) {
-        notice(details, '正在上传 ' + (uploaded + 1) + '/' + files.length + '…');
-        await uploadImage(userId, trade.id, stage, file);
-        uploaded++;
+      const items=files.map(file=>({id:crypto.randomUUID(),stage,file}));
+      await withAttachmentLock(userId,()=>persistImageAddition(storeFor(userId),attachmentStore(userId),trade,items,id));
+      committed=true;
+      fileInput.value='';
+      notice(details,'已保存截图任务，正在同步…');
+      if(navigator.onLine)await refresh();
+      const remains=storeFor(userId).list().some(e=>e.id===id);
+      if(details.isConnected){
+        notice(details,remains||!navigator.onLine?'截图已保存在本机，等待同步。可在首页重试。':'已上传并确认 '+files.length+' 张截图。',remains||!navigator.onLine);
+        if(navigator.onLine)await loadImages().catch(report);
       }
-      notice(details, '已上传 ' + uploaded + ' 张截图。');
-    } catch (error) {
-      notice(details, '已上传 ' + uploaded + ' 张。' + (error.message || '上传失败。'), true);
-    } finally {
-      if (uploaded) fileInput.value = '';
-      upload.disabled = fileInput.disabled = false;
-      if (details.isConnected && uploaded) await loadImages().catch(report);
-    }
+    }catch(error){
+      if(details.isConnected)notice(details,committed?'截图任务已保留，请刷新后重试。':(error.message||'本机未保存截图任务，请重试。'),true);
+    }finally{upload.disabled=fileInput.disabled=false;}
   };
 }
 
@@ -1463,7 +1474,7 @@ function tradeEditor(trade, recycled = false) {
       const selected=newImages?.items()??[];
       if(selected.length){
         newImages.lock(true);
-        try{await persistAttachedTrade(storeFor(owner),attachmentStore(owner),entry,selected);}
+        try{await withAttachmentLock(owner,()=>persistAttachedTrade(storeFor(owner),attachmentStore(owner),entry,selected));}
         catch(error){newImages?.lock(false);throw Error('本机未能保存待上传截图，交易尚未提交。请释放空间或移除图片后重试。');}
       }else storeFor(owner).put(entry);
       return id;

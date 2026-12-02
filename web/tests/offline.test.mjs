@@ -167,3 +167,17 @@ test('submitted attachment bundles recover missing marker and retry same trade a
 test('missing binary bundle fails before any cloud trade write',async()=>{
  await assert.rejects(()=>syncAttachedTrade({entry:{...entry('missing'),attachmentIds:['x']},binary:{get:async()=>null},guard:()=>{},writeTrade:async()=>assert.fail('trade written'),writeImage:async()=>assert.fail('image written')}),/截图缺失/);
 });
+
+import {persistImageAddition} from '../src/attachment-queue.js';
+test('detail screenshot task never creates a second trade and retains failures',async()=>{
+ const store=offlineStore(memoryStorage(),'owner'),bundles=new Map();
+ const binary={put:async b=>bundles.set(b.id,structuredClone(b)),list:async()=>[...bundles.values()],get:async id=>bundles.get(id),remove:async id=>bundles.delete(id)};
+ const trade={id:'original',cycle_id:'c',symbol_code:'BTCUSD',final_net_pnl:'20.00'};
+ await persistImageAddition(store,binary,trade,[{id:'img',stage:'exit',file:new Blob(['image'])}],'task');
+ const row=store.list()[0];assert.equal(row.attachmentOnly,true);assert.equal(row.tradeId,'original');
+ const write=(verify)=>syncAttachedTrade({entry:row,binary,guard:()=>{},verifyTrade:verify,writeTrade:async()=>assert.fail('duplicate trade'),writeImage:async(id,item)=>{assert.equal(id,'original');assert.equal(item.id,'img');}});
+ assert.equal((await syncQueuedTrades(withAttachmentRemoval(store,binary),()=>write(async()=>{throw Error('archived');}))).size,1);
+ assert.equal(bundles.size,1);assert.equal(store.list().length,1);
+ assert.equal((await syncQueuedTrades(withAttachmentRemoval(store,binary),()=>write(async id=>assert.equal(id,'original')))).size,0);
+ assert.equal(bundles.size,0);assert.equal(store.list().length,0);
+});
