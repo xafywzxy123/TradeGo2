@@ -2,7 +2,7 @@ name: TradeGo 2.0 isolated account security candidate
 on:
   push:
     branches: [feature/ui-44.9.1]
-    paths: ['supabase/**', 'web/src/metrics.js', 'web/src/analytics.js', 'web/src/dashboard.js', 'web/src/data.js', 'web/src/financial-wire.js', 'web/src/atomic-workspace.js', 'web/src/snapshot.js', 'web/src/pagination.js', 'web/src/report-analysis.js', 'web/src/report-publication.js', 'web/src/managed-report.js', 'web/src/analytics-view.js', 'web/src/queued-image-upload.js', 'web/src/attachment-queue.js', 'web/src/offline.js', '.github/workflows/tradego2-account-security.yml', 'docs/release-candidate-45.8.1.md']
+    paths: ['supabase/**', 'web/src/metrics.js', 'web/src/analytics.js', 'web/src/dashboard.js', 'web/src/data.js', 'web/src/financial-wire.js', 'web/src/atomic-workspace.js', 'web/src/snapshot.js', 'web/src/pagination.js', 'web/src/report-analysis.js', 'web/src/report-publication.js', 'web/src/managed-report.js', 'web/src/analytics-view.js', 'web/src/queued-image-upload.js', 'web/src/attachment-queue.js', 'web/src/offline.js', '.github/workflows/tradego2-account-security.yml', 'docs/release-candidate-45.8.1.md', 'docs/release-candidate-45.8.2-fix.md']
   workflow_dispatch:
 permissions:
   contents: read

@@ -14,13 +14,13 @@ REVOKE ALL ON tradego_session_api.report_publications FROM PUBLIC,anon,authentic
 
 CREATE FUNCTION tradego_session_api.publication_state(p_cycle uuid) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
-DECLARE owner uuid:=auth.uid(); epoch text; current_id uuid;
+DECLARE owner uuid:=auth.uid(); v_epoch text; current_id uuid;
 BEGIN
- epoch:=tradego_session_api.report_revision(p_cycle);
+ v_epoch:=tradego_session_api.report_revision(p_cycle);
  SELECT p.id INTO current_id FROM tradego_session_api.report_publications p
- WHERE p.cycle_id=p_cycle AND p.user_id=owner AND p.epoch=epoch AND p.state='published';
- RETURN jsonb_build_object('epoch',epoch,'generation',current_id,
- 'filename',CASE WHEN current_id IS NULL THEN epoch ELSE 'report-pub-'||current_id::text||'.pdf' END);
+ WHERE p.cycle_id=p_cycle AND p.user_id=owner AND p.epoch=v_epoch AND p.state='published';
+ RETURN jsonb_build_object('epoch',v_epoch,'generation',current_id,
+ 'filename',CASE WHEN current_id IS NULL THEN v_epoch ELSE 'report-pub-'||current_id::text||'.pdf' END);
 END $$;
 CREATE FUNCTION tradego_session_api.reserve_publication(p_cycle uuid,p_epoch text,p_base uuid,p_fingerprint text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
@@ -80,7 +80,7 @@ GRANT EXECUTE ON FUNCTION tradego_session_api.publication_state(uuid),tradego_se
 -- until a new generation is successfully committed.
 CREATE OR REPLACE FUNCTION tradego_session_api.report_path_allowed(p_path text,p_lock boolean DEFAULT false) RETURNS boolean
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $$
-DECLARE owner uuid:=auth.uid(); part text; cycle uuid; epoch text; filename text; managed boolean; current_id uuid;
+DECLARE owner uuid:=auth.uid(); part text; cycle uuid; v_epoch text; filename text; managed boolean; current_id uuid;
 BEGIN
  IF owner IS NULL OR split_part(p_path,'/',1)<>owner::text THEN RETURN false; END IF;
  part:=split_part(p_path,'/',2);
@@ -88,20 +88,20 @@ BEGIN
  cycle:=part::uuid;
  IF p_lock THEN PERFORM 1 FROM public.trading_cycles WHERE id=cycle AND user_id=owner FOR UPDATE; END IF;
  IF EXISTS(SELECT 1 FROM tradego_session_api.trade_cleanup_jobs j WHERE j.cycle_id=cycle AND j.user_id=owner AND j.state<>'completed') THEN RETURN false; END IF;
- SELECT 'report-'||j.report_epoch::text||'.pdf' INTO epoch FROM tradego_session_api.trade_cleanup_jobs j WHERE j.cycle_id=cycle AND j.user_id=owner AND j.state='completed' ORDER BY j.completed_at DESC,j.trade_id DESC LIMIT 1;
- epoch:=coalesce(epoch,'report.pdf');
+ SELECT 'report-'||j.report_epoch::text||'.pdf' INTO v_epoch FROM tradego_session_api.trade_cleanup_jobs j WHERE j.cycle_id=cycle AND j.user_id=owner AND j.state='completed' ORDER BY j.completed_at DESC,j.trade_id DESC LIMIT 1;
+ v_epoch:=coalesce(v_epoch,'report.pdf');
  filename:=split_part(p_path,'/',3);
  IF filename LIKE 'report-pub-%' THEN
-  RETURN EXISTS(SELECT 1 FROM tradego_session_api.report_publications p WHERE p.cycle_id=cycle AND p.user_id=owner AND p.epoch=epoch
+  RETURN EXISTS(SELECT 1 FROM tradego_session_api.report_publications p WHERE p.cycle_id=cycle AND p.user_id=owner AND p.epoch=v_epoch
     AND p_path=owner::text||'/'||cycle::text||'/report-pub-'||p.id::text||'.pdf'
     AND ((p.state='pending' AND p.expires_at>clock_timestamp()) OR (NOT p_lock AND p.state='published')));
  END IF;
- SELECT EXISTS(SELECT 1 FROM tradego_session_api.report_publications p WHERE p.cycle_id=cycle AND p.user_id=owner AND p.epoch=epoch) INTO managed;
+ SELECT EXISTS(SELECT 1 FROM tradego_session_api.report_publications p WHERE p.cycle_id=cycle AND p.user_id=owner AND p.epoch=v_epoch) INTO managed;
  IF managed THEN
-  SELECT p.id INTO current_id FROM tradego_session_api.report_publications p WHERE p.cycle_id=cycle AND p.user_id=owner AND p.epoch=epoch AND p.state='published';
-  RETURN NOT p_lock AND current_id IS NULL AND p_path=owner::text||'/'||cycle::text||'/'||epoch;
+  SELECT p.id INTO current_id FROM tradego_session_api.report_publications p WHERE p.cycle_id=cycle AND p.user_id=owner AND p.epoch=v_epoch AND p.state='published';
+  RETURN NOT p_lock AND current_id IS NULL AND p_path=owner::text||'/'||cycle::text||'/'||v_epoch;
  END IF;
- RETURN epoch='report.pdf' OR p_path=owner::text||'/'||cycle::text||'/'||epoch;
+ RETURN v_epoch='report.pdf' OR p_path=owner::text||'/'||cycle::text||'/'||v_epoch;
 END $$;
 -- Restrictive UPDATE protects even a still-pending immutable generation.
 CREATE POLICY tradego_report_publication_immutable ON storage.objects AS RESTRICTIVE FOR UPDATE TO authenticated
@@ -112,18 +112,18 @@ CREATE POLICY tradego_report_publication_immutable ON storage.objects AS RESTRIC
 -- reservations in the current epoch. Retired/expired paths are never reused.
 CREATE OR REPLACE FUNCTION tradego_session_api.completed_cleanup_residue(p_trade_id uuid) RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
-DECLARE j tradego_session_api.trade_cleanup_jobs%ROWTYPE; epoch text; imgs jsonb; reports jsonb; current_path text; current_id uuid;
+DECLARE j tradego_session_api.trade_cleanup_jobs%ROWTYPE; v_epoch text; imgs jsonb; reports jsonb; current_path text; current_id uuid;
 BEGIN
  SELECT * INTO j FROM tradego_session_api.trade_cleanup_jobs WHERE trade_id=p_trade_id AND state='completed';
  IF NOT FOUND THEN RAISE EXCEPTION 'Completed cleanup required' USING ERRCODE='42501'; END IF;
- SELECT 'report-'||z.report_epoch::text||'.pdf' INTO epoch FROM tradego_session_api.trade_cleanup_jobs z WHERE z.cycle_id=j.cycle_id AND z.user_id=j.user_id AND z.state='completed' ORDER BY z.completed_at DESC,z.trade_id DESC LIMIT 1;
- SELECT p.id INTO current_id FROM tradego_session_api.report_publications p WHERE p.cycle_id=j.cycle_id AND p.user_id=j.user_id AND p.epoch=epoch AND p.state='published';
- current_path:=j.user_id::text||'/'||j.cycle_id::text||'/'||CASE WHEN current_id IS NULL THEN epoch ELSE 'report-pub-'||current_id::text||'.pdf' END;
+ SELECT 'report-'||z.report_epoch::text||'.pdf' INTO v_epoch FROM tradego_session_api.trade_cleanup_jobs z WHERE z.cycle_id=j.cycle_id AND z.user_id=j.user_id AND z.state='completed' ORDER BY z.completed_at DESC,z.trade_id DESC LIMIT 1;
+ SELECT p.id INTO current_id FROM tradego_session_api.report_publications p WHERE p.cycle_id=j.cycle_id AND p.user_id=j.user_id AND p.epoch=v_epoch AND p.state='published';
+ current_path:=j.user_id::text||'/'||j.cycle_id::text||'/'||CASE WHEN current_id IS NULL THEN v_epoch ELSE 'report-pub-'||current_id::text||'.pdf' END;
  SELECT coalesce(jsonb_agg(o.name ORDER BY o.name),'[]'::jsonb) INTO imgs FROM storage.objects o
  WHERE o.bucket_id='trade-images' AND starts_with(o.name,j.user_id::text||'/'||j.trade_id::text||'/') AND NOT EXISTS(SELECT 1 FROM public.trade_images i WHERE i.storage_path=o.name);
  SELECT coalesce(jsonb_agg(o.name ORDER BY o.name),'[]'::jsonb) INTO reports FROM storage.objects o
  WHERE o.bucket_id='trade-reports' AND starts_with(o.name,j.user_id::text||'/'||j.cycle_id::text||'/') AND o.name<>current_path
- AND NOT EXISTS(SELECT 1 FROM tradego_session_api.report_publications p WHERE p.user_id=j.user_id AND p.cycle_id=j.cycle_id AND p.epoch=epoch AND p.state='pending'
+ AND NOT EXISTS(SELECT 1 FROM tradego_session_api.report_publications p WHERE p.user_id=j.user_id AND p.cycle_id=j.cycle_id AND p.epoch=v_epoch AND p.state='pending'
  AND o.name=j.user_id::text||'/'||j.cycle_id::text||'/report-pub-'||p.id::text||'.pdf');
  RETURN jsonb_build_object('image_paths',imgs,'report_paths',reports);
 END $$;
@@ -160,7 +160,7 @@ GRANT EXECUTE ON FUNCTION tradego_session_api.retired_report_objects(),public.re
 CREATE FUNCTION tradego_session_api.report_gc_remaining(p_paths text[]) RETURNS integer
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
 BEGIN
- IF p_paths IS NULL OR cardinality(p_paths)>100 OR EXISTS(SELECT 1 FROM unnest(p_paths) p WHERE p IS NULL OR length(p)>128) THEN
+ IF p_paths IS NULL OR cardinality(p_paths)>100 OR EXISTS(SELECT 1 FROM unnest(p_paths) AS u(path) WHERE u.path IS NULL OR length(u.path)>128) THEN
   RAISE EXCEPTION 'Invalid report GC verification paths';
  END IF;
  RETURN (SELECT count(*)::integer FROM storage.objects WHERE bucket_id='trade-reports' AND name=ANY(p_paths));

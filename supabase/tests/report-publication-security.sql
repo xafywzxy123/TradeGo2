@@ -46,3 +46,27 @@ BEGIN
  RAISE NOTICE 'PASS: report candidate ACL, RLS, invoker/definer separation and immutable Storage fence';
 END
 $test$;
+
+-- Exercise the permission predicate, not just its catalog metadata.
+-- Random nonexistent cycle mimics the legacy Storage API regression fixture.
+BEGIN;
+SET LOCAL ROLE authenticated;
+SELECT set_config('request.jwt.claim.sub','00000000-0000-4000-8000-000000000901',true);
+SELECT set_config('request.jwt.claims','{"sub":"00000000-0000-4000-8000-000000000901","role":"authenticated"}',true);
+DO $test$
+DECLARE prefix text:='00000000-0000-4000-8000-000000000901/00000000-0000-4000-8000-000000000902/';
+BEGIN
+ IF tradego_session_api.report_path_allowed(prefix||'report.pdf',false) IS DISTINCT FROM true
+ OR tradego_session_api.report_path_allowed(prefix||'report.pdf',true) IS DISTINCT FROM true THEN
+  RAISE EXCEPTION 'Legacy report permission unexpectedly denied';
+ END IF;
+ IF tradego_session_api.report_path_allowed(prefix||'report-pub-00000000-0000-4000-8000-000000000903.pdf',true) IS DISTINCT FROM false THEN
+  RAISE EXCEPTION 'Unreserved generation allowed';
+ END IF;
+ IF tradego_session_api.report_path_allowed('00000000-0000-4000-8000-000000000904/00000000-0000-4000-8000-000000000902/report.pdf',false) IS DISTINCT FROM false THEN
+  RAISE EXCEPTION 'Foreign path allowed';
+ END IF;
+ RAISE NOTICE 'PASS: actual report path predicate legacy read/write, unreserved and foreign rejection';
+END
+$test$;
+ROLLBACK;
