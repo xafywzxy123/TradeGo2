@@ -51,3 +51,28 @@ export function downloadFile(file, filename) {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
+
+// File bytes are shared only with an explicit user gesture, never through a public bucket URL.
+export async function samePdfBytes(a,b) {
+  if(a.size!==b.size)return false;
+  const [x,y]=await Promise.all([a.arrayBuffer(),b.arrayBuffer()]);
+  const first=new Uint8Array(x),second=new Uint8Array(y);
+  return first.every((v,i)=>v===second[i]);
+}
+export function previewPdf(file) {
+  const url=URL.createObjectURL(file);
+  const link=document.createElement('a');
+  link.href=url;link.target='_blank';link.rel='noopener noreferrer';
+  document.body.append(link);link.click();link.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),120000);
+}
+export async function sharePdf(file,filename) {
+  const attachment=new File([file],filename,{type:'application/pdf'});
+  const data={files:[attachment],title:filename};
+  if(typeof navigator.share!=='function'||typeof navigator.canShare!=='function'||!navigator.canShare(data)){
+    downloadFile(file,filename);
+    return 'downloaded';
+  }
+  try{await navigator.share(data);return 'shared';}
+  catch(error){if(error.name==='AbortError')return 'cancelled';throw error;}
+}

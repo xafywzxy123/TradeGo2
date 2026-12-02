@@ -27,8 +27,11 @@ self.addEventListener('fetch', event => {
   const url = new URL(request.url);
   if (request.method !== 'GET' || url.origin !== scope.origin) return;
   if (request.mode === 'navigate' && (url.pathname === scope.pathname || url.href.split('?')[0] === shell)) {
-    event.respondWith(fetch(request).catch(async () =>
-      (await (await caches.open(cacheName)).match(shell)) ?? Response.error()));
+    event.respondWith((async()=>{
+      const cached=()=>caches.open(cacheName).then(c=>c.match(shell));
+      if(self.navigator.onLine===false){const hit=await cached();if(hit)return hit;}
+      try{return await fetch(request);}catch{return (await cached())??Response.error();}
+    })());
     return;
   }
   if (entryAssets.has(url.href)) {

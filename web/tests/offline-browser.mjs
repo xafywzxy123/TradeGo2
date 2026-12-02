@@ -27,6 +27,11 @@ const browser = await chromium.launch();
 try {
   const context = await browser.newContext({viewport:{width:390,height:844}});
   const page = await context.newPage();
+  page.on('requestfailed',r=>console.error('Request failed:',new URL(r.url()).pathname,r.failure()?.errorText));
+  await page.addInitScript(()=>{
+    Object.defineProperty(navigator,'canShare',{configurable:true,value:data=>data.files?.length===1});
+    Object.defineProperty(navigator,'share',{configurable:true,value:async data=>{window.__sharedPdf={name:data.files[0].name,type:data.files[0].type,size:data.files[0].size};}});
+  });
   page.on('pageerror', error => console.error('Browser error:', error.message));
   await context.route('https://bdzujkqrlfaafpqapwbo.supabase.co/**', async route => {
     const request = route.request();
@@ -238,6 +243,12 @@ try {
   assert.ok(!firstText.includes('ETHUSD'));
   await reportForm.getByText('已更新本周期最新 PDF。',{exact:true}).waitFor();
   assert.equal(reportWrites.length,1);
+  await page.getByRole('button',{name:'分享 PDF',exact:true}).click();
+  await page.getByText('已交给系统分享。',{exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.__sharedPdf),{name:'TradeGo-cycle-1.pdf',type:'application/pdf',size:firstPdf.bytes.length});
+  await page.getByRole('button',{name:'载入云端最新 PDF'}).click();
+  await page.getByText('已载入本周期最新 PDF。',{exact:true}).waitFor();
+  assert.ok(await page.getByRole('button',{name:'预览 PDF',exact:true}).isVisible());
 
   // Re-generate with changed mock data; the same private object key must be overwritten.
   modern.final_net_pnl=26;

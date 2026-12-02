@@ -69,6 +69,7 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
   newPage();
   line('交易报告 · ' + label, 19);
   line('USD · MT5 UTC+2');
+  line('生成时间：'+serverInput(new Date().toISOString()).replace('T',' ')+' · UTC+2',10);
   const stats = tradeStatistics(trades);
   const factor = stats.profitFactor === Infinity ? '∞' : stats.profitFactor?.toFixed(2) ?? '—';
   line('交易 ' + trades.length + ' 笔 · 净盈亏 ' + money(stats.net) + ' · 最大回撤 ' + money(stats.drawdown));

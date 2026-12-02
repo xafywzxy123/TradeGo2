@@ -3,7 +3,7 @@ import { stopTimeline, stopPayload } from './stop-history.js';
 import { disciplineFields, reviewTextFields, reviewPayload, reviewStatusLabel, reviewBreakdown } from './review.js';
 import { offlineStore, syncQueuedTrades } from './offline.js';
 import { bindPwaControls, pwaControls } from './install.js';
-import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport } from './reports.js';
+import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport, samePdfBytes, previewPdf, sharePdf } from './reports.js';
 import { calendarDays, groupTrades, shiftMonth, strategyBreakdown, strategyIdsOf, symbolBreakdown, tradeDay, tradeStatistics } from './analytics.js';
 import { imageStage, readImages, signImages, stages, uploadImage, validateImage } from './images.js';
 import { client, readStopHistory, writeStopHistory, deleteStopHistory, readTradeTags, readWorkspace, recoveryLanding, redirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade, writeTradeWithStrategies, writeQueuedTrade } from './data.js';
@@ -449,7 +449,10 @@ function renderReports(cycle) {
     </div></fieldset>
     <p role="status"></p><div class="cycle-actions">
       <button type="submit" class="primary">生成并下载</button>
-      ${cycle ? '<button type="button" id="latest-report">下载本周期最新 PDF</button>' : ''}</div>
+      ${cycle ? '<button type="button" id="latest-report">下载本周期最新 PDF</button><button type="button" id="load-report">载入云端最新 PDF</button>' : ''}</div>
+      <section id="pdf-ready" hidden><p id="pdf-ready-label" class="muted"></p><div class="cycle-actions">
+        <button type="button" id="preview-pdf">预览 PDF</button><button type="button" id="share-pdf">分享 PDF</button><button type="button" id="download-pdf">下载 PDF</button>
+      </div><p class="muted">分享的是 PDF 文件；不公开云端报告链接。不支持系统分享的设备会下载文件。</p></section>
     </form></section>`;
 }
 
@@ -459,6 +462,26 @@ function bindReports(cycle) {
   const scopeField = form.elements.namedItem('scope');
   const workspace = state.workspace;
   const userId = state.user.id;
+  let current = null;
+  const panel = form.querySelector('#pdf-ready');
+  const stillHere = () => form.isConnected && state.user?.id === userId;
+  const showFile = (file, filename, source) => {
+    if(!stillHere())return;
+    current={file,filename};
+    panel.hidden=false;
+    panel.querySelector('#pdf-ready-label').textContent=source+' · '+filename+' · '+(file.size/1024).toFixed(1)+' KB';
+  };
+  const clearFile = () => {current=null;panel.hidden=true;};
+  form.querySelector('#preview-pdf').onclick=()=>{if(current&&stillHere())previewPdf(current.file);};
+  form.querySelector('#download-pdf').onclick=()=>{if(current&&stillHere())downloadFile(current.file,current.filename);};
+  form.querySelector('#share-pdf').onclick=async()=>{
+    if(!current||!stillHere())return;
+    try{
+      const result=await sharePdf(current.file,current.filename);
+      if(stillHere())notice(form,result==='downloaded'?'此设备不支持文件分享，已下载 PDF。':result==='cancelled'?'已取消分享。':'已交给系统分享。');
+    }catch(e){if(stillHere())notice(form,'分享失败，请使用下载 PDF。',true);}
+  };
+  form.addEventListener('change',clearFile);
   scopeField.onchange = () => {
     const dates = form.querySelector('#report-dates');
     dates.hidden = scopeField.value !== 'date';
@@ -467,6 +490,7 @@ function bindReports(cycle) {
   form.onsubmit = event => {
     event.preventDefault();
     submit(form, async values => {
+      clearFile();
       const scope = values.get('scope');
       const start = values.get('start');
       const end = values.get('end');
@@ -486,15 +510,22 @@ function bindReports(cycle) {
       const { file, skipped } = await makePdf({ label, trades, rows, capital, strategies: workspace.strategies, tags: workspace.tags, selectedStages:values.getAll('stages'),
         progress: (current,total) => notice(form, '正在处理交易截图 ' + current + '/' + total + '…'),
       });
+      if(!stillHere())return;
       let saved = false;
+      let uploaded = false;
       if (scope === 'cycle' && !skipped) {
         try {
           await saveCycleReport(userId, cycle.id, file);
-          saved = true;
+          uploaded = true;
+          const stored = await readCycleReport(userId,cycle.id);
+          saved = await samePdfBytes(file,stored);
+          if(!saved)throw new Error('云端文件与本地文件不同');
         } catch {
-          notice(form, 'PDF 已生成，但云端保存失败。已下载本地副本。', true);
+          if(stillHere())notice(form, uploaded?'PDF 已上传，但云端回读校验未通过。请重新载入最新报告。':'PDF 已生成，但云端保存未确认。已下载本地副本。', true);
         }
       }
+      if(!stillHere())return;
+      showFile(file,filename+'.pdf','本次生成');
       downloadFile(file, filename + '.pdf');
       if (saved) notice(form, '已更新本周期最新 PDF。');
       else if (skipped) notice(form, 'PDF 已下载。' + skipped + ' 张截图无法读取' +
@@ -502,11 +533,23 @@ function bindReports(cycle) {
       else if (scope !== 'cycle') notice(form, 'PDF 已下载。');
     });
   };
+  const load = form.querySelector('#load-report');
+  if(load)load.onclick=async()=>{
+    load.disabled=true;
+    try{
+      const file=await readCycleReport(userId,cycle.id);
+      if(stillHere()){showFile(file,'TradeGo-cycle-'+cycle.cycle_number+'.pdf','云端最新报告');notice(form,'已载入本周期最新 PDF。');}
+    }catch{if(stillHere())notice(form,'无法载入云端报告，请先生成报告。',true);}
+    finally{load.disabled=false;}
+  };
   const latest = form.querySelector('#latest-report');
   if (latest) latest.onclick = async () => {
     latest.disabled = true;
     try {
-      downloadFile(await readCycleReport(userId, cycle.id), 'TradeGo-cycle-' + cycle.cycle_number + '.pdf');
+      const file=await readCycleReport(userId,cycle.id);
+      if(!stillHere())return;
+      showFile(file,'TradeGo-cycle-'+cycle.cycle_number+'.pdf','云端最新报告');
+      downloadFile(file, 'TradeGo-cycle-' + cycle.cycle_number + '.pdf');
       notice(form, '已下载本周期最新 PDF。');
     } catch (error) {
       notice(form, '无法下载本周期 PDF。请先生成报告，或刷新后重试。', true);
@@ -970,8 +1013,16 @@ function tradeEditor(trade, recycled = false) {
 
 }
 
+// A stalled SDK startup must not silently authorize cached data or trap the user.
+let initialAuthObserved=false;
+const startupTimer=setTimeout(()=>{
+  if(initialAuthObserved||state.user||recovering())return;
+  root.innerHTML=`<main class="auth"><section class="auth-card">${brand}<h1>连接尚未完成</h1><p>请检查网络或重新加载。已保存在设备上的待同步交易不会因此删除。</p><button class="primary" id="retry-startup">重新加载</button></section></main>`;
+  root.querySelector('#retry-startup').onclick=()=>location.reload();
+},12000);
 if (recoveryLanding) renderAuth();
 client.auth.onAuthStateChange((event, session) => {
+  initialAuthObserved=true;clearTimeout(startupTimer);
   const next = session?.user ?? null;
   const changed = state.user?.id !== next?.id;
   state.user = next;
