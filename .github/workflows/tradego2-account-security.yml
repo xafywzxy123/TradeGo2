@@ -2,7 +2,7 @@ name: TradeGo 2.0 isolated account security candidate
 on:
   push:
     branches: [feature/ui-44.9.1]
-    paths: ['supabase/**', '.github/workflows/tradego2-account-security.yml']
+    paths: ['supabase/**', 'web/src/metrics.js', 'web/src/analytics.js', 'web/src/dashboard.js', '.github/workflows/tradego2-account-security.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -119,6 +119,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/hold-reader-role-regression.sql
           TRADEGO_ISOLATED_REPLAY=1 node supabase/tests/hold-snapshot-integration.mjs
           TRADEGO_ISOLATED_REPLAY=1 node supabase/tests/hold-reader-connection.mjs
+          TRADEGO_ISOLATED_REPLAY=1 node supabase/tests/financial-numeric-oracle.mjs
           echo "PASS: all formal migrations replayed through SQL-only Cron; HOLD read-only assertion"
           test "$(psql -XAt -v ON_ERROR_STOP=1 -c 'select enabled from tradego_session_api.cleanup_control where singleton')" = f
           # Enable only in this disposable runner.
