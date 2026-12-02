@@ -1,0 +1,22 @@
+name: TradeGo 2.0 hosted maintenance HOLD
+on:
+  push:
+    branches: ['feature/ui-44.9.1']
+    paths:
+      - 'supabase/functions/tradego-maintenance/**'
+      - 'supabase/functions/_shared/**'
+      - 'supabase/tests/hosted-maintenance-hold.mjs'
+      - '.github/workflows/tradego2-hosted-maintenance-hold.yml'
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify actual hosted disabled endpoint (no secrets)
+        run: node supabase/tests/hosted-maintenance-hold.mjs

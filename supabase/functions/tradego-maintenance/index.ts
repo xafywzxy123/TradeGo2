@@ -28,6 +28,10 @@ const sendMail=mailReady?async({event,to,subject,text}:{event:string,to:string,s
  const data=await res.json();if(typeof data.id!=='string'||!data.id)throw Error('mail transport unconfirmed');
 }:undefined;
 const enabled=flag('TRADEGO_MAINTENANCE_ENABLED')&&targetAllowed&&serviceKeys.length>0&&token.length>=32;
-Deno.serve(createMaintenanceHandler({token,serviceKeys,enabled,cleanup:flag('TRADEGO_CLEANUP_WORKER_ENABLED'),mail:flag('TRADEGO_SECURITY_MAIL_ENABLED'),
+// 44.9.9.14: hosted deployment is intentionally inert even if secrets/flags are set.
+// Only the explicitly isolated local stack can exercise maintenance.
+const hostedHold=!(isolated&&localUrl);
+const disabledHandler=()=>new Response(JSON.stringify({error:'disabled'}),{status:503,headers:{'content-type':'application/json','cache-control':'no-store'}});
+Deno.serve(hostedHold?disabledHandler:createMaintenanceHandler({token,serviceKeys,enabled,cleanup:flag('TRADEGO_CLEANUP_WORKER_ENABLED'),mail:flag('TRADEGO_SECURITY_MAIL_ENABLED'),
  makeAdmin:()=>createClient(url,secret,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}}),
  sendMail}));
