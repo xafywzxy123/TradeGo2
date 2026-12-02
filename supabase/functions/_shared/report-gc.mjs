@@ -8,10 +8,14 @@ export async function runReportGcPass(admin){
   const removed=await admin.storage.from('trade-reports').remove(paths.slice(i,i+25));
   if(removed.error)throw Error('Report garbage collection failed');
  }
- // Recheck server manifest rather than assuming success from remove responses.
+ // Verify every selected object by its exact name, even if a subsequent
+ // bounded manifest would omit it. The server returns only a count.
+ if(paths.length){
+  const exact=await admin.rpc('report_gc_remaining',{p_paths:paths});
+  if(exact.error||!Number.isSafeInteger(exact.data)||exact.data<0||exact.data>paths.length)throw Error('Report garbage collection verification failed');
+  if(exact.data!==0)throw Error('Report residue remains');
+ }
  const check=await admin.rpc('retired_report_objects');
- if(check.error||!Array.isArray(check.data)||check.data.length>100||check.data.some(p=>typeof p!=='string'||!valid.test(p)))throw Error('Report garbage collection verification failed');
- const unresolved=paths.filter(p=>check.data.includes(p)).length;
- if(unresolved)throw Error('Report residue remains');
+ if(check.error||!Array.isArray(check.data)||check.data.length>100||new Set(check.data).size!==check.data.length||check.data.some(p=>typeof p!=='string'||!valid.test(p)))throw Error('Report garbage collection verification failed');
  return {processed:paths.length,remainingInNextBatch:check.data.length};
 }

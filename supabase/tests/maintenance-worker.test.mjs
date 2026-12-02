@@ -76,9 +76,20 @@ import {runReportGcPass} from '../functions/_shared/report-gc.mjs';
 test('report GC only deletes exact terminal PDF paths, verifies and exposes aggregate only',async()=>{
  const p='00000000-0000-4000-8000-000000000001/00000000-0000-4000-8000-000000000002/report-pub-00000000-0000-4000-8000-000000000003.pdf';
  let pending=[p],removed=0;
- const admin={rpc:async()=>({data:pending}),storage:{from:bucket=>{assert.equal(bucket,'trade-reports');return {remove:async(paths)=>{assert.deepEqual(paths,[p]);removed++;pending=[];return {data:[]};}};}}};
+ const admin={rpc:async(name,args)=>name==='report_gc_remaining'?{data:args.p_paths.filter(p=>pending.includes(p)).length}:{data:pending},storage:{from:bucket=>{assert.equal(bucket,'trade-reports');return {remove:async(paths)=>{assert.deepEqual(paths,[p]);removed++;pending=[];return {data:[]};}};}}};
  assert.deepEqual(await runReportGcPass(admin),{processed:1,remainingInNextBatch:0});assert.equal(removed,1);
  pending=['unsafe/path'];await assert.rejects(()=>runReportGcPass(admin),/Invalid/);assert.equal(removed,1);
  const handler=createMaintenanceHandler({token,enabled:true,reportGc:true,makeAdmin:()=>({...admin,rpc:async()=>({data:[]})})});
  assert.deepEqual(await (await handler(request())).json(),{ok:true,reportGc:{processed:0,remainingInNextBatch:0}});
+});
+
+test('exact GC readback detects remaining file even when next bounded manifest would miss it',async()=>{
+ const p='00000000-0000-4000-8000-000000000001/00000000-0000-4000-8000-000000000002/report.pdf';
+ let manifestReads=0;
+ const admin={rpc:async(name,args)=>{
+  if(name==='report_gc_remaining'){assert.deepEqual(args.p_paths,[p]);return {data:1};}
+  return {data:++manifestReads===1?[p]:[]};
+ },storage:{from:()=>({remove:async()=>({data:[]})})}};
+ await assert.rejects(()=>runReportGcPass(admin),/Report residue remains/);
+ assert.equal(manifestReads,1,'must fail before accepting a truncated new manifest');
 });

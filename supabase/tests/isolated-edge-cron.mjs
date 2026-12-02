@@ -22,7 +22,7 @@ assert.equal((await req(key,token,'GET')).status,405,'GET accepted');
 const good=await req(key,token);
 assert.equal(good.status,200,'authorized actual runtime failed');
 const result=await good.json();
-assert.deepEqual(result,{ok:true,cleanup:{processed:0,completed:0,retry:0,busy:0}});
+assert.deepEqual(result,{ok:true,cleanup:{processed:0,completed:0,retry:0,busy:0},reportGc:{processed:0,remainingInNextBatch:0}});
 console.log('PASS: actual Edge Runtime import/bundle, dual credentials, method rejection, aggregate response');
 // Dedicated health credentials, no service role key in the scheduled request.
 const healthEndpoint=endpoint+'/health';

@@ -39,7 +39,7 @@ jobs:
           python3 - <<'PY'
           import secrets
           from pathlib import Path
-          Path('supabase/functions/.env').write_text('TRADEGO_SCHEDULER_TOKEN='+secrets.token_hex(32)+'\nTRADEGO_HEALTH_PROBE_TOKEN='+secrets.token_hex(32)+'\nTRADEGO_HEALTH_PROBE_ENABLED=true\nTRADEGO_ISOLATED_EDGE=true\nTRADEGO_MAINTENANCE_ENABLED=true\nTRADEGO_CLEANUP_WORKER_ENABLED=true\nTRADEGO_SECURITY_MAIL_ENABLED=false\n')
+          Path('supabase/functions/.env').write_text('TRADEGO_SCHEDULER_TOKEN='+secrets.token_hex(32)+'\nTRADEGO_HEALTH_PROBE_TOKEN='+secrets.token_hex(32)+'\nTRADEGO_HEALTH_PROBE_ENABLED=true\nTRADEGO_ISOLATED_EDGE=true\nTRADEGO_MAINTENANCE_ENABLED=true\nTRADEGO_CLEANUP_WORKER_ENABLED=true\nTRADEGO_REPORT_GC_ENABLED=true\nTRADEGO_SECURITY_MAIL_ENABLED=false\n')
           PY
           python3 - <<'PY'
           from pathlib import Path
@@ -140,6 +140,9 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/atomic-workspace-security.sql
           echo "PASS: generated migration apply, rollback and reapply in disposable stack"
           psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/candidates/report-publication-45.7.4.sql
+          # Package only the verified candidate, not a formal production migration.
+          cp supabase/candidates/report-publication-45.7.4.sql "$RUNNER_TEMP/tradego2-release-candidate/"
+          (cd "$RUNNER_TEMP/tradego2-release-candidate" && sha256sum *.sql > SHA256SUMS)
           # Enable only in this disposable runner.
           psql -X -v ON_ERROR_STOP=1 -c 'update tradego_session_api.cleanup_control set enabled=true where singleton'
       - name: Install locked API test dependencies

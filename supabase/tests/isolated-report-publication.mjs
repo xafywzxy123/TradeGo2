@@ -43,6 +43,9 @@ export async function verifyAtomicReportPublication({admin,make,key,ok,login,fix
  assert((await anon.rpc('reserve_my_report_publication',{p_cycle:id,p_epoch:current.epoch,p_base:current.generation,p_fingerprint:'a'.repeat(64)})).error);
  assert((await other.storage.from('trade-reports').download(basePath+current.filename)).error);
  assert((await a.rpc('retired_report_objects')).error);
+ assert((await anon.rpc('report_gc_remaining',{p_paths:[basePath+current.filename]})).error);
+ assert((await other.rpc('report_gc_remaining',{p_paths:[basePath+current.filename]})).error);
+ assert.equal(ok(await admin.rpc('report_gc_remaining',{p_paths:[basePath+current.filename,basePath+loser.filename]}),'exact verification before GC'),2);
  const next=await reserve(b,current),newFile=bytes('next');
  ok(await upload(bucketB,next.filename,newFile),'next staged');ok(await commit(b,next,newFile),'next committed');
  assert((await bucketA.download(basePath+current.filename)).error,'retired generation readable');

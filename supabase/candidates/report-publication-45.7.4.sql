@@ -155,4 +155,18 @@ CREATE FUNCTION public.retired_report_objects() RETURNS jsonb
 LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path='' RETURN tradego_session_api.retired_report_objects();
 REVOKE ALL ON FUNCTION tradego_session_api.retired_report_objects(),public.retired_report_objects() FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION tradego_session_api.retired_report_objects(),public.retired_report_objects() TO service_role;
+-- Exact readback of this pass's selected paths, independent of next bounded
+-- manifest. This exposes counts only and is service-role-only.
+CREATE FUNCTION tradego_session_api.report_gc_remaining(p_paths text[]) RETURNS integer
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
+BEGIN
+ IF p_paths IS NULL OR cardinality(p_paths)>100 OR EXISTS(SELECT 1 FROM unnest(p_paths) p WHERE p IS NULL OR length(p)>128) THEN
+  RAISE EXCEPTION 'Invalid report GC verification paths';
+ END IF;
+ RETURN (SELECT count(*)::integer FROM storage.objects WHERE bucket_id='trade-reports' AND name=ANY(p_paths));
+END $$;
+CREATE FUNCTION public.report_gc_remaining(p_paths text[]) RETURNS integer
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' RETURN tradego_session_api.report_gc_remaining(p_paths);
+REVOKE ALL ON FUNCTION tradego_session_api.report_gc_remaining(text[]),public.report_gc_remaining(text[]) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION tradego_session_api.report_gc_remaining(text[]),public.report_gc_remaining(text[]) TO service_role;
 NOTIFY pgrst,'reload schema';

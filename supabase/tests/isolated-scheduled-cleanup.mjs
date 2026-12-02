@@ -9,7 +9,7 @@ export async function verifyScheduledCleanup({url,adminKey,admin,make,key,ok,log
  assert.equal(new URL(url).origin,'http://127.0.0.1:54321');
  const env=await readFile(envFile,'utf8');
  const token=env.match(/^TRADEGO_SCHEDULER_TOKEN=([0-9a-f]{64})$/m)?.[1];
- assert(token&&adminKey&&env.includes('TRADEGO_ISOLATED_EDGE=true')&&env.includes('TRADEGO_SECURITY_MAIL_ENABLED=false'));
+ assert(token&&adminKey&&env.includes('TRADEGO_ISOLATED_EDGE=true')&&env.includes('TRADEGO_SECURITY_MAIL_ENABLED=false')&&env.includes('TRADEGO_REPORT_GC_ENABLED=true'));
  const kong='supabase_kong_tradego2-replay';
  assert(execFileSync('docker',['ps','--format','{{.Names}}'],{encoding:'utf8'}).split(/\r?\n/).includes(kong),'local Kong only');
  const dbEnv={PATH:process.env.PATH,PGHOST:'127.0.0.1',PGPORT:'54322',PGUSER:'postgres',PGPASSWORD:'postgres',PGDATABASE:'postgres',PGCONNECT_TIMEOUT:'10'};
@@ -49,6 +49,30 @@ export async function verifyScheduledCleanup({url,adminKey,admin,make,key,ok,log
  const readJob=async()=>ok(await b.rpc('my_trade_cleanup_status'),'owner job').jobs.find(j=>j.trade_id===tradeId);
  assert.equal((await readJob()).state,'retry');
  assert((await b.rpc('archive_trading_cycle',{p_cycle_id:cycleId})).error,'cycle archived during retry');
+ // Separate owner/cycle so the report GC test cannot be satisfied by the
+ // trade-deletion worker removing every object in the other fixture cycle.
+ const gf={email:'tg-report-gc-'+randomUUID()+'@example.invalid',password:randomBytes(32).toString('hex')+'Aa1!'};
+ gf.id=ok(await admin.auth.admin.createUser({email:gf.email,password:gf.password,email_confirm:true}),'GC fixture user').user.id;fixtures.push(gf);
+ const ga=make(key),gb=make(key);clients.push(ga,gb);await login(ga,gf);await login(gb,gf);
+ const gac=ok(await ga.from('accounts').select('id').eq('is_default',true).single(),'GC account');
+ const gcc=ok(await ga.rpc('create_trading_cycle',{p_account_id:gac.id,p_capital_mode:'reset',p_initial_capital:100}),'GC cycle');
+ const gcId=gcc.id??gcc[0].id,gcPrefix=gf.id+'/'+gcId+'/',gbucket=ga.storage.from('trade-reports');
+ const gcState=async()=>ok(await gb.rpc('my_report_publication_state',{p_cycle:gcId}),'GC pointer');
+ const reserve=async base=>ok(await ga.rpc('reserve_my_report_publication',{p_cycle:gcId,p_epoch:base.epoch,p_base:base.generation,p_fingerprint:'d'.repeat(64)}),'GC reserve');
+ const gcBytes=label=>Buffer.from('%PDF-1.4\n% '+label+'\n%%EOF');
+ const put=async(s,buf)=>ok(await gbucket.upload(gcPrefix+s.filename,buf,{contentType:'application/pdf',upsert:false}),'GC upload');
+ const old=await gcState();
+ await put(old,gcBytes('legacy'));
+ const current=await reserve(old),currentBytes=gcBytes('current');await put(current,currentBytes);
+ ok(await ga.rpc('commit_my_report_publication',{p_cycle:gcId,p_id:current.id,p_size:currentBytes.length}),'GC publish current');
+ const base=await gcState(),expired=await reserve(base),pending=await reserve(base);
+ const expiredBytes=gcBytes('expired'),pendingBytes=gcBytes('pending');await put(expired,expiredBytes);await put(pending,pendingBytes);
+ // Test-only time shift on precisely one disposable reservation. No hosted use.
+ assert(/^[0-9a-f-]{36}$/.test(expired.id)&&/^[0-9a-f-]{36}$/.test(gcId)&&/^[0-9a-f-]{36}$/.test(gf.id));
+ assert.equal(sql("WITH shifted AS (UPDATE tradego_session_api.report_publications SET expires_at=clock_timestamp()-interval '1 second' WHERE id='"+expired.id+"' AND cycle_id='"+gcId+"' AND user_id='"+gf.id+"' AND state='pending' RETURNING id) SELECT count(*) FROM shifted;"),'1');
+ assert((await ga.rpc('commit_my_report_publication',{p_cycle:gcId,p_id:expired.id,p_size:expiredBytes.length})).error,'expired report accepted');
+ assert.equal(ok(await admin.rpc('report_gc_remaining',{p_paths:[gcPrefix+old.filename,gcPrefix+expired.filename]}),'before scheduled GC'),2);
+ assert((await ga.rpc('report_gc_remaining',{p_paths:[gcPrefix+current.filename]})).error,'owner can call service verification');
  const quote=s=>"'"+String(s).replaceAll("'","''")+"'";
  const prefix='tg_cleanup_ci_'+randomUUID().replaceAll('-','');
  const names={url:prefix+'_url',key:prefix+'_key',token:prefix+'_token'};
@@ -73,18 +97,29 @@ export async function verifyScheduledCleanup({url,adminKey,admin,make,key,ok,log
     assert.equal(response.status,200,'worker dispatch HTTP failure');
     const body=JSON.parse(response.body);
     assert.equal(body.ok,true);
-    assert.deepEqual(Object.keys(body).sort(),['cleanup','ok']);
+    assert.deepEqual(Object.keys(body).sort(),['cleanup','ok','reportGc']);
+    assert.deepEqual(Object.keys(body.reportGc).sort(),['processed','remainingInNextBatch']);
     assert.deepEqual(Object.keys(body.cleanup).sort(),['busy','completed','processed','retry']);
    }
    const state=await readJob();
-   if(state?.state==='completed'&&responses.some(r=>JSON.parse(r.body).cleanup.completed>=1)){completed=true;break;}
+   const removed=ok(await admin.rpc('report_gc_remaining',{p_paths:[gcPrefix+old.filename,gcPrefix+expired.filename]}),'scheduled exact GC readback');
+   if(state?.state==='completed'&&removed===0&&responses.some(r=>JSON.parse(r.body).cleanup.completed>=1)&&responses.some(r=>JSON.parse(r.body).reportGc.processed>=2)){completed=true;break;}
    await new Promise(resolve=>setTimeout(resolve,1000));
   }
-  assert(completed,'scheduled worker did not complete retry and return verified HTTP result');
+  assert(completed,'scheduled worker did not complete retry and report GC with verified HTTP result');
  }finally{
   if(job)sql('SELECT cron.unschedule('+job+');');
   sql('DROP SCHEMA IF EXISTS tradego_cleanup_ci CASCADE; DELETE FROM vault.secrets WHERE name IN ('+Object.values(names).map(quote).join(',')+');');
  }
+ assert.equal((await gcState()).generation,current.id);
+ assert.deepEqual(Buffer.from(await ok(await gb.storage.from('trade-reports').download(gcPrefix+current.filename),'current report preserved').arrayBuffer()),currentBytes);
+ assert.deepEqual(Buffer.from(await ok(await gb.storage.from('trade-reports').download(gcPrefix+pending.filename),'pending report preserved').arrayBuffer()),pendingBytes);
+ assert((await admin.storage.from('trade-reports').download(gcPrefix+old.filename)).error);
+ assert((await admin.storage.from('trade-reports').download(gcPrefix+expired.filename)).error);
+ assert((await ga.rpc('commit_my_report_publication',{p_cycle:gcId,p_id:expired.id,p_size:expiredBytes.length})).error);
+ ok(await gb.rpc('commit_my_report_publication',{p_cycle:gcId,p_id:pending.id,p_size:pendingBytes.length}),'still-valid reservation commits after GC');
+ assert.equal((await gcState()).generation,pending.id);
+ console.log('PASS: actual scheduled report GC expires only terminal objects, verifies exact absence, preserves latest and valid reservation');
  const done=await readJob();
  assert.equal(done.state,'completed');assert(done.attempts>=2);
  assert.equal(ok(await b.from('trades').select('id').eq('id',tradeId),'scheduled trade absence').length,0);
