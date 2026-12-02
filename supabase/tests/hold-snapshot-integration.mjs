@@ -10,7 +10,7 @@ assert.equal(process.env.PGUSER,'postgres');
 assert.equal(process.env.PGDATABASE,'postgres');
 const query=readFileSync(new URL('../ops/hold-alert-snapshot.sql',import.meta.url),'utf8').trim();
 assert.ok(query.endsWith(';'));
-const emit=(stage)=>`SELECT json_build_object('stage','${stage}','rows',json_agg(s ORDER BY job)) FROM hold_ci_snapshot s;`;
+const emit=(stage)=>`SELECT jsonb_build_object('stage','${stage}','rows',jsonb_agg(s ORDER BY job)) FROM hold_ci_snapshot s;`;
 const sql=`
 BEGIN;
 DO $guard$ BEGIN
@@ -56,7 +56,7 @@ ${emit('recovered')}
 UPDATE tradego_session_api.cleanup_control SET enabled=true WHERE singleton;
 ${emit('unsafe')}
 ROLLBACK;
-SELECT json_build_object('stage','rollback','ok',NOT EXISTS(SELECT 1 FROM cron.job WHERE jobname LIKE 'tradego2-hold-%') AND NOT EXISTS(SELECT 1 FROM cron.job_run_details WHERE runid IN (-901,-902)) AND (SELECT enabled FROM tradego_session_api.cleanup_control WHERE singleton) IS FALSE);
+SELECT jsonb_build_object('stage','rollback','ok',NOT EXISTS(SELECT 1 FROM cron.job WHERE jobname LIKE 'tradego2-hold-%') AND NOT EXISTS(SELECT 1 FROM cron.job_run_details WHERE runid IN (-901,-902)) AND (SELECT enabled FROM tradego_session_api.cleanup_control WHERE singleton) IS FALSE);
 `;
 const result=spawnSync('psql',['-X','-qAt','-v','ON_ERROR_STOP=1','-h','127.0.0.1','-p','54322','-U','postgres','-d','postgres'],{input:sql,encoding:'utf8',timeout:30000,env:{...process.env,PGCONNECT_TIMEOUT:'10'}});
 assert.equal(result.status,0,result.stderr||result.error?.message);

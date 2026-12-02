@@ -118,6 +118,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/hold-monitoring-regression.sql
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/hold-reader-role-regression.sql
           TRADEGO_ISOLATED_REPLAY=1 node supabase/tests/hold-snapshot-integration.mjs
+          TRADEGO_ISOLATED_REPLAY=1 node supabase/tests/hold-reader-connection.mjs
           echo "PASS: all formal migrations replayed through SQL-only Cron; HOLD read-only assertion"
           test "$(psql -XAt -v ON_ERROR_STOP=1 -c 'select enabled from tradego_session_api.cleanup_control where singleton')" = f
           # Enable only in this disposable runner.
