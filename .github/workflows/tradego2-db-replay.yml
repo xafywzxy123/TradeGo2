@@ -25,6 +25,12 @@ jobs:
           mkdir -p "$RUNNER_TEMP/tradego2-replay"
           cd "$RUNNER_TEMP/tradego2-replay"
           supabase init
+          # CLI 3.4+ defaults to JSONC. Convert using the supported CLI command.
+          if test -f supabase/config.jsonc && ! test -f supabase/config.toml; then
+            supabase config convert --help
+            supabase config convert --to toml
+          fi
+          test -f supabase/config.toml
           python3 - <<'PY'
           from pathlib import Path
           import re
@@ -34,6 +40,9 @@ jobs:
           assert n == 1, 'Missing DB major version'
           p.write_text(s)
           PY
+          supabase config validate --help
+          supabase config validate
+          supabase start --help
           supabase start
       - name: Replay repository SQL and run regression gates
         run: |
@@ -47,10 +56,13 @@ jobs:
             echo "Replay $migration"
             psql -X -v ON_ERROR_STOP=1 -f "$migration"
           done
-          for test in release-security-gates trading-cycles cash-transactions mistake-tags review-settings trade-image-metadata storage-policies report-storage trade-strategy-regression trade-review-fields legacy-strategy-preflight; do
+          for test in release-security-gates trading-cycles cash-transactions mistake-tags review-settings trade-image-metadata storage-policies report-storage trade-strategy-regression trade-review-fields trade-stop-history legacy-strategy-preflight legacy-cleanup-data-gates; do
             echo "Verify $test"
             psql -X -v ON_ERROR_STOP=1 -f "supabase/tests/$test.sql"
           done
+          # Only the disposable runner database may execute the rollback rehearsal.
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select count(*) from auth.users")" = 0
+          psql -X -v ON_ERROR_STOP=1 -v isolated_replay=1 -f supabase/tests/rehearse-session-column-removal.sql
           echo "PASS: isolated full Supabase migration replay and SQL regression"
       - name: Stop isolated stack
         if: always()
