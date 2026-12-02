@@ -86,6 +86,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/tests/account-lifecycle-candidate.sql
           psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/tests/durable-cleanup-candidate.sql
           psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/tests/final-cleanup-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/tests/report-revision-candidate.sql
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

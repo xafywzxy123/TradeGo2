@@ -31,14 +31,32 @@ export function exportRows(trades, workspace) {
 }
 
 const reportBucket = () => client.storage.from('trade-reports');
-const reportPath = (userId, cycleId) => userId + '/' + cycleId + '/report.pdf';
-
-export async function saveCycleReport(userId, cycleId, file) {
-  return unwrap(await reportBucket().upload(reportPath(userId, cycleId), file, { contentType:'application/pdf', upsert:true, cacheControl:'0' }));
+const validRevision=value=>typeof value==='string'&&/^report(?:-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?\.pdf$/.test(value);
+export async function cycleReportRevision(cycleId){
+  const revision=unwrap(await client.rpc('my_cycle_report_revision',{p_cycle_id:cycleId}));
+  if(!validRevision(revision))throw new Error('无法确认当前周期的报告版本。');
+  return revision;
 }
+export async function assertReportRevision(cycleId,revision){
+  if(await cycleReportRevision(cycleId)!==revision)throw new Error('周期删除状态已变化，请刷新并重新生成报告。');
+}
+const reportPath = (userId, cycleId, revision) => {
+  if(!validRevision(revision))throw new Error('报告版本无效。');
+  return userId + '/' + cycleId + '/' + revision;
+};
 
-export async function readCycleReport(userId, cycleId) {
-  return unwrap(await reportBucket().download(reportPath(userId, cycleId)));
+export async function saveCycleReport(userId, cycleId, file, revision) {
+  await assertReportRevision(cycleId,revision);
+  const result=unwrap(await reportBucket().upload(reportPath(userId,cycleId,revision),file,{contentType:'application/pdf',upsert:true,cacheControl:'0'}));
+  await assertReportRevision(cycleId,revision);
+  return result;
+}
+export async function readCycleReport(userId,cycleId,revision){
+  const target=revision??await cycleReportRevision(cycleId);
+  await assertReportRevision(cycleId,target);
+  const file=unwrap(await reportBucket().download(reportPath(userId,cycleId,target)));
+  await assertReportRevision(cycleId,target);
+  return file;
 }
 
 export function downloadFile(file, filename) {

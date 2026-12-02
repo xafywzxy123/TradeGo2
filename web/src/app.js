@@ -6,7 +6,7 @@ import { stopTimeline, stopPayload } from './stop-history.js';
 import { disciplineFields, reviewTextFields, reviewPayload, reviewStatusLabel, reviewBreakdown } from './review.js';
 import { offlineStore, syncQueuedTrades } from './offline.js';
 import { bindPwaControls, pwaControls, checkAppUpdate } from './install.js';
-import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport, samePdfBytes, previewPdf, sharePdf } from './reports.js';
+import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport, cycleReportRevision, assertReportRevision, samePdfBytes, previewPdf, sharePdf } from './reports.js';
 import { calendarDays, groupTrades, shiftMonth, strategyBreakdown, strategyIdsOf, symbolBreakdown, tradeDay, tradeStatistics } from './analytics.js';
 import { imageStage, readImages, signImages, stages, uploadImage, validateImage } from './images.js';
 import { client, readStopHistory, writeStopHistory, deleteStopHistory, readTradeTags, readWorkspace, recoveryLanding, redirectTo, emailChangeLanding, emailChangeRedirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade, writeTradeWithStrategies, writeQueuedTrade } from './data.js';
@@ -472,6 +472,19 @@ function render() {
   });
   bind('#recycle-all',()=>{state.recycleSelected=recycleRows.filter(canRestore).map(t=>t.id);render();});
   bind('#recycle-clear',()=>{state.recycleSelected=[];render();});
+  root.querySelectorAll('[data-delete-preview]').forEach(button=>button.onclick=async()=>{
+    const trade=recycleRows.find(t=>t.id===button.dataset.deletePreview);
+    const owner=state.user?.id;
+    if(!trade||!canRestore(trade)||offlineMode||!navigator.onLine){notice(root.querySelector('main'),'请联网后检查可删除的交易。',true);return;}
+    openEditor('永久删除检查','<p>正在检查所有权、版本与关联文件…</p>',null,null);
+    const sameDialog=()=>state.user?.id===owner&&dialog.open&&dialog.querySelector('#dialog-title')?.textContent==='永久删除检查';
+    try{
+      const plan=unwrap(await client.rpc('preview_trade_image_cleanup',{p_trade_id:trade.id,p_expected_version:trade.version}));
+      if(!sameDialog())return;
+      if(plan.trade_id!==trade.id||plan.version!==trade.version||plan.execute_enabled!==false)throw Error('检查结果不一致。');
+      openEditor('永久删除检查','<p class="negative">永久删除不可恢复。将影响交易、关联策略与错误标签、止损历史及交易截图，并使该周期旧报告失效。</p><p>关联截图：'+html(plan.linked_count)+'；文件：'+html(plan.object_count)+'；孤立文件：'+html(plan.orphan_count)+'；缺失：'+html(plan.missing_count)+'；阻止项：'+html(plan.blocked_count)+'。</p><p>当前仅开放只读检查，永久删除尚未开放。没有启动清理任务，也没有删除任何数据。</p>',null,null);
+    }catch(e){if(sameDialog())openEditor('永久删除检查','<p>检查暂不可用、记录版本已变化或周期已封存。请刷新后重试。没有删除数据。</p>',null,null);}
+  });
   bind('#recycle-restore',()=>{
     const rows=recycleRows.filter(t=>state.recycleSelected.includes(t.id)&&canRestore(t));
     if(!rows.length)return;
@@ -722,7 +735,7 @@ function renderRecycle(rows,cycles,total,canRestore){
  const filters='<section class="card recycle-filters"><div class="section-head"><h2>已删除交易</h2><span class="muted">共 '+total+' 笔</span></div><p class="muted chart-note">删除不计入统计；恢复后重新纳入所属周期。已封存周期仅可查看。</p><div class="filters"><label>周期<select id="recycle-scope"><option value="all">全部周期</option>'+cycles.map(c=>'<option value="'+html(c.id)+'" '+(state.recycleScope===c.id?'selected':'')+'>'+html(title(c))+'</option>').join('')+'</select></label><label>品种<select id="recycle-symbol"><option value="">全部品种</option>'+symbols.map(s=>'<option '+(state.recycleSymbol===s?'selected':'')+'>'+s+'</option>').join('')+'</select></label><label>搜索<input id="recycle-search" type="search" value="'+html(state.recycleSearch)+'" placeholder="品种或备注"></label></div>'+
  '<div class="recycle-actions"><button id="recycle-all" '+(!available.length?'disabled':'')+'>选择可恢复项</button><button id="recycle-clear" '+(!selected.size?'disabled':'')+'>取消选择</button><button id="recycle-restore" class="primary" '+(!selected.size?'disabled':'')+'>恢复所选 ('+selected.size+')</button></div></section>';
  const items=rows.map(t=>{const active=canRestore(t),cycle=cycles.find(c=>c.id===t.cycle_id);
- return '<article class="card recycle-item"><div class="section-head"><label class="check recycle-check"><input type="checkbox" data-recycle-check value="'+html(t.id)+'" '+(selected.has(t.id)?'checked':'')+' '+(!active?'disabled':'')+'><span class="symbol-icon symbol-'+html(t.symbol_code)+'">'+symbolMark(t.symbol_code)+'</span><strong>'+html(t.symbol_code)+'</strong></label><strong class="'+pnlTone(t.final_net_pnl)+'">'+money(t.final_net_pnl)+'</strong></div><div class="recycle-meta"><span>'+html(cycle?title(cycle):'未知周期')+' · '+(active?'可恢复':'已封存 · 只读')+'</span><span>'+(t.direction==='long'?'做多':'做空')+'</span></div><p class="muted">平仓 '+dateText(t.closed_at)+'<br>删除 '+dateText(t.deleted_at)+' · UTC+2</p>'+(t.review_notes?'<p class="library-description">'+html(t.review_notes)+'</p>':'')+'<button data-trade="'+html(t.id)+'" class="row-action">'+(active?'查看及恢复':'查看')+'</button></article>';}).join('');
+ return '<article class="card recycle-item"><div class="section-head"><label class="check recycle-check"><input type="checkbox" data-recycle-check value="'+html(t.id)+'" '+(selected.has(t.id)?'checked':'')+' '+(!active?'disabled':'')+'><span class="symbol-icon symbol-'+html(t.symbol_code)+'">'+symbolMark(t.symbol_code)+'</span><strong>'+html(t.symbol_code)+'</strong></label><strong class="'+pnlTone(t.final_net_pnl)+'">'+money(t.final_net_pnl)+'</strong></div><div class="recycle-meta"><span>'+html(cycle?title(cycle):'未知周期')+' · '+(active?'可恢复':'已封存 · 只读')+'</span><span>'+(t.direction==='long'?'做多':'做空')+'</span></div><p class="muted">平仓 '+dateText(t.closed_at)+'<br>删除 '+dateText(t.deleted_at)+' · UTC+2</p>'+(t.review_notes?'<p class="library-description">'+html(t.review_notes)+'</p>':'')+'<button data-trade="'+html(t.id)+'" class="row-action">'+(active?'查看及恢复':'查看')+'</button>'+(active?'<button type="button" data-delete-preview="'+html(t.id)+'" class="row-action danger">永久删除检查</button>':'')+'</article>';}).join('');
  return filters+(rows.length?'<div class="recycle-grid">'+items+'</div>':'<section class="card empty">没有符合条件的已删除交易</section>');
 }
 function renderDataCenter(cycle,trades,cycles,entries){
@@ -757,7 +770,6 @@ function bindReports(cycle) {
   const form = root.querySelector('#report-form');
   if (!form) return;
   const scopeField = form.elements.namedItem('scope');
-  const workspace = state.workspace;
   const userId = state.user.id;
   let current = null;
   const panel = form.querySelector('#pdf-ready');
@@ -792,6 +804,13 @@ function bindReports(cycle) {
       const start = values.get('start');
       const end = values.get('end');
       if (scope === 'date' && (!start || !end || start > end)) throw new Error('结束日期不能早于开始日期。');
+      // Bind the deletion epoch before reading the fresh cloud dataset, never an
+      // old offline workspace snapshot. The RPC is intentionally mandatory.
+      const revision=scope==='cycle'?await cycleReportRevision(cycle.id):null;
+      const workspace=await readWorkspace();
+      if(!stillHere())return;
+      const freshCycle=scope==='cycle'?workspace.cycles.find(c=>c.id===cycle.id):null;
+      if(scope==='cycle'&&!freshCycle)throw Error('周期已变化，请刷新。');
       const trades = reportTrades(workspace, scope, cycle?.id, start, end);
       if (!trades.length) throw new Error('该范围没有可导出的交易。');
       const rows = exportRows(trades, workspace);
@@ -805,21 +824,22 @@ function bindReports(cycle) {
         throw new Error('PDF 模块加载失败，可能是应用版本更新或网络异常。请联网，关闭并重新打开 TradeGo；如显示「更新应用」，先更新再生成。无需清除浏览器数据。');
       }
       const capital = scope === 'cycle' ? {
-        initial: Number(cycle.initial_capital),
-        ending: Number(cycle.ending_capital ?? curves(cycle.initial_capital, trades, workspace.cash.filter(c => c.cycle_id === cycle.id)).at(-1).equity),
-        archived: cycle.status === 'archived',
+        initial: Number(freshCycle.initial_capital),
+        ending: Number(freshCycle.ending_capital ?? curves(freshCycle.initial_capital, trades, workspace.cash.filter(c => c.cycle_id === cycle.id)).at(-1).equity),
+        archived: freshCycle.status === 'archived',
       } : null;
       const { file, skipped } = await makePdf({ label, trades, rows, capital, strategies: workspace.strategies, tags: workspace.tags, selectedStages:values.getAll('stages'),
         progress: (current,total) => notice(form, '正在处理交易截图 ' + current + '/' + total + '…'),
       });
       if(!stillHere())return;
+      if(revision)await assertReportRevision(cycle.id,revision);
       let saved = false;
       let uploaded = false;
       if (scope === 'cycle' && !skipped) {
         try {
-          await saveCycleReport(userId, cycle.id, file);
+          await saveCycleReport(userId, cycle.id, file,revision);
           uploaded = true;
-          const stored = await readCycleReport(userId,cycle.id);
+          const stored = await readCycleReport(userId,cycle.id,revision);
           saved = await samePdfBytes(file,stored);
           if(!saved)throw new Error('云端文件与本地文件不同');
         } catch {
@@ -827,6 +847,7 @@ function bindReports(cycle) {
         }
       }
       if(!stillHere())return;
+      if(revision)await assertReportRevision(cycle.id,revision);
       showFile(file,filename+'.pdf','本次生成');
       downloadFile(file, filename + '.pdf');
       if (saved) notice(form, '已更新本周期最新 PDF。');

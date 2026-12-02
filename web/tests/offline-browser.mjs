@@ -24,6 +24,7 @@ let insertRequests = 0;
 let optionalMail=true;
 const reportObjects = new Map();
 const reportWrites = [];
+let reportRevision='report.pdf';
 const stops = new Map();
 
 const hiddenAssets=[];
@@ -65,6 +66,11 @@ try {
       if(request.method()==='PATCH')optionalMail=request.postDataJSON().optional_security_email;
       return send({optional_security_email:optionalMail});
     }
+    if(url.pathname.endsWith('/rpc/my_cycle_report_revision'))return send(reportRevision);
+    if(url.pathname.endsWith('/rpc/preview_trade_image_cleanup')){
+      const args=request.postDataJSON();return send({trade_id:args.p_trade_id,version:args.p_expected_version,linked_count:2,object_count:2,orphan_count:0,missing_count:0,blocked_count:0,execute_enabled:false});
+    }
+    if(url.pathname.endsWith('/rpc/lock_my_trade_cleanup'))throw Error('Read-only UI must not start a cleanup task');
     if (url.pathname.endsWith('/accounts')) return send([account]);
     if (url.pathname.endsWith('/trading_cycles')) return send([cycle]);
     if (url.pathname.endsWith('/strategies')) return send(strategies);
@@ -436,6 +442,10 @@ try {
   await page.getByRole('button',{name:'更多',exact:true}).click();
   await page.getByRole('button',{name:'回收站',exact:true}).click();
   assert.equal(await page.locator('.recycle-item').count(),1);
+  await page.getByRole('button',{name:'永久删除检查',exact:true}).click();
+  await page.getByText('当前仅开放只读检查，永久删除尚未开放。没有启动清理任务，也没有删除任何数据。',{exact:true}).waitFor();
+  assert.equal(await page.locator('#editor button[type=submit]').count(),0);
+  await page.getByRole('button',{name:'关闭',exact:true}).click();
   await page.locator('#recycle-symbol').selectOption('BTCUSD');
   assert.equal(await page.locator('.recycle-item').count(),0);
   await page.locator('#recycle-symbol').selectOption('');
@@ -578,6 +588,15 @@ try {
   await reportForm.getByRole('button',{name:'下载本周期最新 PDF'}).click();
   const latest = await latestEvent;
   assert.ok(pdfText(await latest.path()).includes('交易3笔·净盈亏$31.00'));
+  // Simulate a completed cleanup epoch. The fresh generation cannot use the old path.
+  reportRevision='report-00000000-0000-4000-8000-000000000123.pdf';
+  reportObjects.delete(reportWrites[0]);
+  const regenerated=await download();
+  assert.ok(pdfText(regenerated.path).includes('交易3笔·净盈亏$31.00'));
+  await reportForm.getByText('已更新本周期最新 PDF。',{exact:true}).waitFor();
+  assert.equal(reportWrites.length,3);
+  assert.equal(reportWrites[2],user.id+'/'+cycle.id+'/'+reportRevision);
+  assert.equal(reportObjects.size,1);
   // Long Chinese/ASCII review content exercises continuation labels, wrapping and multiple pages.
   modern.review_notes=('测试长复盘记录 XAUUSD 123456789.01 USD，风险保护与纪律执行。').repeat(75)+' END-OF-LONG-REVIEW';
   const reportBeforeLong=await reportForm.elementHandle();
@@ -593,7 +612,7 @@ try {
   assert.equal((longText.match(/123456789\.01/g)||[]).length,75,'every long-note numeric token must survive extraction');
   assert.ok(longText.includes('END-OF-LONG-REVIEW'));
   assert.ok(longText.includes('（续）'));
-  assert.equal(reportWrites.length,2,'all-cycle long report must not overwrite private cycle report');
+  assert.equal(reportWrites.length,3,'all-cycle long report must not overwrite private cycle report');
   execFileSync('python3',['tests/check-pdf-render.py',longReport.path],{stdio:'inherit'});
   console.log('PASS: PDF-only reports, unique trade totals, all/date/cycle scopes and mocked PDF overwrite/readback; long report pagination');
 
