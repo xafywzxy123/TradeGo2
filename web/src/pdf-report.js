@@ -4,6 +4,7 @@ import fontUrl from '@expo-google-fonts/noto-sans-sc/400Regular/NotoSansSC_400Re
 import { client, unwrap } from './data.js';
 import { imageStage, readImages, stages } from './images.js';
 import { money } from './metrics.js';
+import { disciplineFields, reviewTextFields, reviewStatusLabel, reviewBreakdown } from './review.js';
 import { strategyBreakdown, symbolBreakdown, tradeStatistics } from './analytics.js';
 
 async function toJpeg(blob) {
@@ -28,7 +29,7 @@ async function toJpeg(blob) {
   }
 }
 
-export async function makePdf({ label, trades, rows, capital = null, strategies = [], selectedStages, progress }) {
+export async function makePdf({ label, trades, rows, capital = null, strategies = [], tags = [], selectedStages, progress }) {
   const response = await fetch(fontUrl);
   if (!response.ok) throw new Error('无法加载 PDF 中文字体。');
   const pdf = await PDFDocument.create();
@@ -124,6 +125,18 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
   }
   y -= 12;
   ensure(60);
+  line('交易复盘分析',14);
+  const review = reviewBreakdown(trades,tags);
+  const counts = rows => rows.length ? rows.map(r=>r.label+' '+r.count+' 笔').join(' · ') : '暂无记录';
+  line('复盘状态：'+counts(review.statuses));
+  line('开仓前情绪：'+counts(review.before));
+  line('平仓后情绪：'+counts(review.after));
+  for(const d of review.discipline) line(d.label+'：是 '+d.yes+' · 否 '+d.no+' · 未记录 '+d.unknown,10);
+  line('错误标签排行（同一交易可有多个标签）',12);
+  for(const r of review.tags) line(r.label+' '+r.count+' 笔',10);
+  if(!review.tags.length) line('暂无错误标签',10);
+  y -= 12;
+  ensure(60);
   line('交易明细',14);
   let skipped = 0;
   for (const [index,trade] of trades.entries()) {
@@ -134,7 +147,10 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
     line('开仓价 ' + (row.open_price ?? '—') + ' · 平仓价 ' + (row.close_price ?? '—') + ' · 仓位 ' + (row.quantity ?? '—') + ' ' + (row.quantity_unit ?? ''));
     line('初始风险 ' + optionalMoney(row.initial_risk_amount) + ' · R ' + (row.r_multiple == null ? '—' : Number(row.r_multiple).toFixed(2)) + ' · 初始止损 ' + (row.initial_stop_price ?? '—'));
     if (row.strategy) line('策略：' + row.strategy);
-    if (row.review_notes) line('复盘：' + row.review_notes);
+    if (trade.review_status) line('复盘状态：'+reviewStatusLabel(trade.review_status));
+    for(const [key,label] of reviewTextFields) if(trade[key]) line(label+'：'+trade[key]);
+    for(const [key,label] of disciplineFields) if(typeof trade[key]==='boolean') line(label+'：'+(trade[key]?'是':'否'),10);
+    if(row.mistake_tag_names?.length) line('错误标签：'+row.mistake_tag_names.join('、'));
     if (selectedStages.length) {
       progress?.(index + 1, trades.length);
       const images = await readImages(trade.id);

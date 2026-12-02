@@ -1,4 +1,5 @@
 import './style.css';
+import { disciplineFields, reviewTextFields, reviewPayload, reviewStatusLabel, reviewBreakdown } from './review.js';
 import { offlineStore, syncQueuedTrades } from './offline.js';
 import { bindPwaControls, pwaControls } from './install.js';
 import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport } from './reports.js';
@@ -215,7 +216,7 @@ function renderTable(trades, recycled, emptyText = '这个周期还没有交易'
   if (!trades.length) return `<div class="empty">${recycled ? '回收站为空' : emptyText}</div>`;
   return `<div class="table-wrap"><table><thead><tr><th>品种</th><th>方向</th><th>平仓时间 · UTC+2</th>
     <th>净盈亏</th><th>R 值</th><th>操作</th></tr></thead><tbody>${trades.map(t => `<tr>
-    <td><strong>${html(t.symbol_code)}</strong></td><td>${t.direction === 'long' ? '做多' : '做空'}</td>
+    <td><strong>${html(t.symbol_code)}</strong>${t.review_status ? `<small class="muted"> · ${reviewStatusLabel(t.review_status)}</small>` : ''} </td><td>${t.direction === 'long' ? '做多' : '做空'}</td>
     <td>${dateText(t.closed_at)}</td><td class="${Number(t.final_net_pnl) < 0 ? 'negative' : Number(t.final_net_pnl) > 0 ? 'positive' : ''}">${money(t.final_net_pnl)}</td>
     <td>${t.r_multiple == null ? '—' : Number(t.r_multiple).toFixed(2)}</td>
     <td><button class="row-action" data-trade="${html(t.id)}">${recycled ? '恢复' : '查看'}</button></td></tr>`).join('')}</tbody></table></div>`;
@@ -264,7 +265,7 @@ function render() {
       ${points.length < 2 ? '<div class="empty">录入交易或资金流水后显示曲线</div>' : '<canvas id="chart" role="img" aria-label="资金曲线图"></canvas>'}</section>` : ''}
     ${state.page === 'funds' ? renderFunds(cycle, account, flows, points.at(-1).equity) :
     state.page === 'library' ? renderLibrary(strategies, tags) :
-    state.page === 'analytics' ? renderAnalytics(analysisTrades, strategies, state.period, state.allAnalytics, state.analyticsSymbol, state.analyticsStrategy, strategyScope) :
+    state.page === 'analytics' ? renderAnalytics(analysisTrades, strategies, state.period, state.allAnalytics, state.analyticsSymbol, state.analyticsStrategy, strategyScope, tags) :
     state.page === 'calendar' ? renderCalendar(live, month, state.day) :
     state.page === 'reports' ? renderReports(cycle) : `<section class="card"><div class="section-head"><h2>${recycled ? '已删除交易' : state.page === 'overview' ? '最近交易' : '全部交易'}</h2>
       <span class="muted">${recycled ? trades.filter(t => t.deleted_at).length : live.length} 笔</span></div>
@@ -344,7 +345,7 @@ function render() {
 
 
 
-function renderAnalytics(trades, strategies, period, all, symbol, strategy, strategyScope = trades) {
+function renderAnalytics(trades, strategies, period, all, symbol, strategy, strategyScope = trades, tags = []) {
   const summary = tradeStatistics(trades);
   const groups = groupTrades(trades, period).slice(-30);
   const max = groups.reduce((value, group) => Math.max(value, Math.abs(group.net)), 0);
@@ -372,7 +373,19 @@ function renderAnalytics(trades, strategies, period, all, symbol, strategy, stra
         `<div class="bar-row"><time>${group.key}</time><div class="bar-track" aria-hidden="true">
         <span class="${group.net < 0 ? 'loss-bar' : ''}" style="width:${max ? Math.abs(group.net) / max * 100 : 0}%"></span></div>
         <span class="${group.net < 0 ? 'negative' : group.net > 0 ? 'positive' : ''}">${money(group.net)}</span><small>${group.count} 笔</small></div>`).join('')}</div>`
-        : '<div class="empty">没有可分组的交易</div>'}</section>${renderSymbolBreakdown(trades)}${renderStrategyBreakdown(strategyScope, strategies)}`;
+        : '<div class="empty">没有可分组的交易</div>'}</section>${renderSymbolBreakdown(trades)}${renderStrategyBreakdown(strategyScope, strategies)}${renderReviewBreakdown(trades,tags)}`;
+}
+
+function renderReviewBreakdown(trades,tags) {
+  const r=reviewBreakdown(trades,tags);
+  const counts=rows=>rows.length ? rows.map(x=>html(x.label)+' '+x.count+' 笔').join(' · ') : '暂无记录';
+  return `<section class="card"><div class="section-head"><h2>交易复盘分析</h2></div>
+    <p class="muted">复盘状态：${counts(r.statuses)}</p>
+    <p>开仓前情绪：${counts(r.before)}</p><p>平仓后情绪：${counts(r.after)}</p>
+    <p class="muted">未记录不计入是或否。</p>
+    <ul class="catalog">${r.discipline.map(d=>`<li><span>${html(d.label)}</span><span>是 ${d.yes} · 否 ${d.no} · 未记录 ${d.unknown}</span></li>`).join('')}</ul>
+    <h3>错误标签排行</h3><p class="muted">一笔交易可关联多个标签，各标签笔数不可相加。</p>
+    <p>${counts(r.tags)}</p></section>`;
 }
 
 function renderSymbolBreakdown(trades) {
@@ -469,7 +482,7 @@ function bindReports(cycle) {
         ending: Number(cycle.ending_capital ?? curves(cycle.initial_capital, trades, workspace.cash.filter(c => c.cycle_id === cycle.id)).at(-1).equity),
         archived: cycle.status === 'archived',
       } : null;
-      const { file, skipped } = await makePdf({ label, trades, rows, capital, strategies: workspace.strategies, selectedStages:values.getAll('stages'),
+      const { file, skipped } = await makePdf({ label, trades, rows, capital, strategies: workspace.strategies, tags: workspace.tags, selectedStages:values.getAll('stages'),
         progress: (current,total) => notice(form, '正在处理交易截图 ' + current + '/' + total + '…'),
       });
       let saved = false;
@@ -581,6 +594,9 @@ function bindTradeTags(details, trade, active) {
           input.disabled = true;
           try {
             await setTradeTag(trade.id, tag.id, checked);
+            const updated = new Set(trade.mistake_tag_ids ?? []);
+            if (checked) updated.add(tag.id); else updated.delete(tag.id);
+            trade.mistake_tag_ids = [...updated];
             if (!tag.is_active && !checked) input.closest('label').remove();
             notice(details, '标签已更新。');
           } catch (error) {
@@ -841,21 +857,35 @@ function tradeEditor(trade, recycled = false) {
   const strategies = workspace.strategies.filter(s => selectedStrategies.has(s.id) || (active && strategyActive(s)));
   const input = (key, label, step = 'any', extra = '') =>
     `<label>${label}<input name="${key}" type="number" step="${step}" value="${html(trade?.[key])}" ${extra}></label>`;
+  const textField = ([key,label,limit]) => key === 'timeframe' || key.startsWith('emotion_')
+    ? `<label>${label}<input name="${key}" maxlength="${limit}" value="${html(trade?.[key])}"></label>`
+    : `<label>${label}<textarea name="${key}" rows="3" maxlength="${limit}">${html(trade?.[key])}</textarea></label>`;
+  const optionalSelect = (key,label,options) => `<label>${label}<select name="${key}">${options.map(([value,caption])=>
+    `<option value="${value}" ${String(trade?.[key] ?? '')===value?'selected':''}>${caption}</option>`).join('')}</select></label>`;
   openEditor(trade ? '交易详情' : '新增交易', `<fieldset ${active ? '' : 'disabled'}>
     <div class="fields"><label>品种<select name="symbol_code">${symbols.map(s => `<option ${s === trade?.symbol_code ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
     <label>方向<select name="direction"><option value="long">做多</option><option value="short" ${trade?.direction === 'short' ? 'selected' : ''}>做空</option></select></label>
     ${input('final_net_pnl', '最终净盈亏（USD）', '0.01', 'required')}
-    ${input('initial_risk_amount', '初始风险（USD）', '0.01', 'min="0"')}
+    ${input('initial_risk_amount', '初始风险（USD）', '0.01', 'min="0.01"')}
     <label>开仓时间 · UTC+2<input type="datetime-local" name="opened_at" value="${serverInput(trade?.opened_at)}"></label>
     <label>平仓时间 · UTC+2<input type="datetime-local" name="closed_at" value="${serverInput(trade?.closed_at)}"></label></div>
     <fieldset><legend>交易策略（选填，可多选）</legend>
     ${strategies.length ? strategies.map(s => `<label class="check"><input type="checkbox" name="strategy_ids" value="${html(s.id)}" ${selectedStrategies.has(s.id) ? 'checked' : ''}>${html(s.name)}${strategyActive(s) ? '' : '（已停用）'}</label>`).join('') : '<p class="muted">暂无可选策略</p>'}
     <p class="muted">不勾选即为未分类；已停用策略仅显示已有的关联。</p></fieldset>
     <details><summary>价格与仓位</summary><div class="fields">
-    ${input('open_price','开仓价','any','min="0"')}${input('close_price','平仓价','any','min="0"')}
-    ${input('quantity','仓位数量','any','min="0"')}${input('initial_stop_price','初始止损价','any','min="0"')}
+    ${input('open_price','开仓价','any','min="0.00000001"')}${input('close_price','平仓价','any','min="0.00000001"')}
+    ${input('quantity','仓位数量','any','min="0.00000001"')}${input('initial_stop_price','初始止损价','any','min="0.00000001"')}
+    ${input('final_stop_price','最终止损价','any','min="0.00000001"')}
+    ${input('initial_risk_pct','初始风险比例（%）','0.0001','min="0.0001" max="100"')}
+    ${input('planned_rr','计划盈亏比','0.0001','min="0.0001"')}
     </div></details>
-    <label>复盘笔记<textarea name="review_notes" rows="3" maxlength="10000">${html(trade?.review_notes)}</textarea></label>
+    <details><summary>交易计划与复盘（选填）</summary>
+    ${optionalSelect('review_status','复盘状态',[['','未设置'],['pending','待复盘'],['reviewed','已复盘']])}
+    ${reviewTextFields.map(textField).join('')}
+    </details>
+    <details><summary>交易纪律（选填）</summary><div class="fields">
+    ${disciplineFields.map(([key,label])=>optionalSelect(key,label,[['','未记录'],['true','是'],['false','否']])).join('')}
+    </div></details>
     </fieldset>
     ${trade ? '<details id="trade-tags"><summary>错误标签</summary><div class="tag-links"></div><p role="status"></p></details><details id="trade-images"><summary>交易截图</summary><div class="images"></div><p role="status"></p></details>' : ''}`, '保存交易', active ? async data => {
       const optional = key => data.get(key) || null;
@@ -869,7 +899,8 @@ function tradeEditor(trade, recycled = false) {
         final_net_pnl: data.get('final_net_pnl'), initial_risk_amount: optional('initial_risk_amount'),
         opened_at: opened, closed_at: closed, open_price: optional('open_price'), close_price: optional('close_price'),
         quantity: optional('quantity'), quantity_unit: optional('quantity') ? ({ XAUUSD: '手', BTCUSD: 'BTC', ETHUSD: 'ETH' })[symbol] : null,
-        initial_stop_price: optional('initial_stop_price'), review_notes: data.get('review_notes').trim() || null,
+        initial_stop_price: optional('initial_stop_price'), final_stop_price: optional('final_stop_price'),
+        initial_risk_pct: optional('initial_risk_pct'), planned_rr: optional('planned_rr'), ...reviewPayload(data),
       };
       const strategyIds = data.getAll('strategy_ids');
       if (trade) await writeTradeWithStrategies(payload, trade, strategyIds);

@@ -99,6 +99,13 @@ try {
   await page.getByLabel('最终净盈亏（USD）').fill('25');
   await page.getByLabel('测试策略甲').check();
   await page.getByLabel('测试策略乙').check();
+  await page.getByText('交易计划与复盘（选填）',{exact:true}).click();
+  await page.getByLabel('复盘状态').selectOption('reviewed');
+  await page.getByLabel('交易计划',{exact:true}).fill('测试交易计划');
+  await page.getByLabel('开仓前情绪').fill('平静');
+  await page.getByText('交易纪律（选填）',{exact:true}).click();
+  await page.getByLabel('遵守交易计划').selectOption('true');
+  await page.getByLabel('追单',{exact:true}).selectOption('false');
   await page.getByRole('button',{name:'保存交易'}).click();
   await page.getByRole('heading',{name:'待同步交易'}).waitFor();
   assert.equal(cloud.size,0);
@@ -126,6 +133,12 @@ try {
   assert.deepEqual(cloud.get(legacyId).trade_strategies.map(s=>s.strategy_id),[stratA]);
   const modern = [...cloud.values()].find(row=>row.id!==legacyId);
   assert.deepEqual(modern.trade_strategies.map(s=>s.strategy_id).sort(),[stratA,stratB]);
+  assert.equal(modern.review_status,'reviewed');
+  assert.equal(modern.trade_plan,'测试交易计划');
+  assert.equal(modern.emotion_before,'平静');
+  assert.equal(modern.followed_plan,true);
+  assert.equal(modern.chased,false);
+  assert.equal(modern.early_exit,null);
   console.log('PASS: offline PWA reload, persisted trade, reconnect and response-loss deduplication');
 
   // Export real browser-generated files, not mocked file bytes. Only the cloud API is mocked.
@@ -180,6 +193,11 @@ try {
   assert.ok(firstText.includes('单笔期望$10.00'));
   assert.ok(firstText.includes('盈亏比3.50:1'));
   assert.ok(firstText.includes('品种独立统计'));
+  assert.ok(firstText.includes('交易复盘分析'));
+  assert.ok(firstText.includes('测试交易计划'));
+  assert.ok(firstText.includes('平静'));
+  assert.ok(firstText.includes('遵守交易计划：是'));
+  assert.ok(firstText.includes('追单：否'));
   assert.ok(firstText.includes('累计交易净盈亏曲线'));
   assert.ok(firstText.includes('初始资金$100.00·当前权益$130.00'));
   assert.ok(firstText.includes('测试策略乙（已停用）'));

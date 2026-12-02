@@ -108,3 +108,19 @@ test('payoff ratio is average win divided by average loss, not profit factor', (
   assert.equal(groups.reduce((n,g)=>n+g.net,0),30);
   assert.equal(groups.find(g=>g.symbol==='BTCUSD').net,-10);
 });
+
+
+import { reviewPayload, reviewBreakdown } from '../src/review.js';
+test('review values preserve false and null and tag counts do not double count', () => {
+  const form=new FormData();
+  form.set('entry_reason','  signal  ');form.set('review_status','reviewed');
+  form.set('followed_plan','true');form.set('chased','false');form.set('early_exit','');
+  assert.deepEqual(reviewPayload(form),{entry_reason:'signal',followed_plan:true,early_exit:null,chased:false,review_status:'reviewed'});
+  const r=reviewBreakdown([{review_status:'reviewed',followed_plan:true,chased:false,emotion_before:'平静',mistake_tag_ids:['a','a']},{followed_plan:false},{deleted_at:'now',followed_plan:true}], [{id:'a',name:'测试标签'}]);
+  assert.deepEqual(r.discipline.find(x=>x.key==='followed_plan'),{key:'followed_plan',label:'遵守交易计划',yes:1,no:1,unknown:0});
+  assert.equal(r.discipline.find(x=>x.key==='chased').no,1);
+  assert.equal(r.discipline.find(x=>x.key==='chased').unknown,1);
+  assert.equal(r.tags[0].count,1);
+  assert.equal(r.statuses.find(x=>x.label==='未设置').count,1);
+  assert.throws(()=>reviewPayload(new Map([['followed_plan','bad']])));
+});

@@ -26,6 +26,7 @@ export function exportRows(trades, workspace) {
     open_price: t.open_price, close_price: t.close_price, quantity: t.quantity, quantity_unit: t.quantity_unit,
     initial_stop_price: t.initial_stop_price, final_stop_price: t.final_stop_price,
     strategy: strategyNamesOf(t, workspace.strategies).join('、') || '未分类', review_notes: t.review_notes,
+    mistake_tag_names: (t.mistake_tag_ids ?? []).map(id => workspace.tags.find(tag => tag.id === id)?.name ?? '未知标签'),
   }));
 }
 

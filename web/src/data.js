@@ -35,13 +35,14 @@ export async function readWorkspace() {
   const [cycles, trades, cash, strategies, tags] = await Promise.all([
     list('trading_cycles', query => query.eq('account_id', account.id).order('cycle_number', { ascending: false })),
     list('trades', query => query.eq('account_id', account.id)
-      .order('closed_at', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).order('id'), 'id,user_id,account_id,symbol_code,direction,opened_at,closed_at,status,final_net_pnl,currency,open_price,close_price,quantity,quantity_unit,initial_stop_price,final_stop_price,initial_risk_amount,initial_risk_pct,planned_rr,r_multiple,timeframe,entry_reason,exit_reason,trade_plan,emotion_before,emotion_after,followed_plan,violated_discipline,early_exit,impulsive,chased,broke_stop_rule,emotion_affected,mistake_tags,review_notes,version,created_at,updated_at,deleted_at,cycle_id,trade_strategies(strategy_id)'),
+      .order('closed_at', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }).order('id'), 'id,user_id,account_id,symbol_code,direction,opened_at,closed_at,status,final_net_pnl,currency,open_price,close_price,quantity,quantity_unit,initial_stop_price,final_stop_price,initial_risk_amount,initial_risk_pct,planned_rr,r_multiple,timeframe,entry_reason,exit_reason,trade_plan,emotion_before,emotion_after,followed_plan,violated_discipline,early_exit,impulsive,chased,broke_stop_rule,emotion_affected,mistake_tags,review_notes,review_status,version,created_at,updated_at,deleted_at,cycle_id,trade_strategies(strategy_id),trade_mistake_tags(tag_id)'),
     list('cash_transactions', query => query.eq('account_id', account.id).is('deleted_at', null).order('occurred_at').order('id')),
     list('strategies', query => query.order('name').order('id')),
     list('mistake_tags', query => query.order('sort_order').order('name').order('id')),
   ]);
-  return { account, cycles, trades: trades.map(({ trade_strategies, ...trade }) => ({
+  return { account, cycles, trades: trades.map(({ trade_strategies, trade_mistake_tags, ...trade }) => ({
     ...trade, strategy_ids: (trade_strategies ?? []).map(link => link.strategy_id),
+    mistake_tag_ids: (trade_mistake_tags ?? []).map(link => link.tag_id),
   })), cash, strategies, tags };
 }
 
