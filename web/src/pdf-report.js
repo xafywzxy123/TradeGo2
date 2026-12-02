@@ -9,6 +9,7 @@ import {encodeReportSource,decodeReportSource} from './report-source.js';
 import { stopTimeline } from './stop-history.js';
 import { disciplineFields, reviewTextFields, reviewStatusLabel, reviewBreakdown } from './review.js';
 import { strategyBreakdown, symbolBreakdown } from './analytics.js';
+import {buildImageManifest,verifyImageSize,imageCompletion} from './pdf-integrity.js';
 
 async function toJpeg(blob) {
   const url = URL.createObjectURL(blob);
@@ -37,9 +38,13 @@ export async function readPdfSource(file){
   return decodeReportSource(pdf.getSubject());
 }
 export async function makePdf({ label, trades, rows, analysis, strategies = [], tags = [], selectedStages, details, source, progress }) {
+  if(trades.length!==rows.length)throw Error('报告交易明细数量不一致。');
+  const manifest=buildImageManifest(trades,details,selectedStages,imageStage);
   const response = await fetch(fontUrl);
   if (!response.ok) throw new Error('无法加载 PDF 中文字体。');
   const pdf = await PDFDocument.create();
+  pdf.setTitle('TradeGo 2.0 交易报告');
+  pdf.setCreator('TradeGo 2.0');
   if(source)pdf.setSubject(encodeReportSource(source));
   pdf.registerFontkit(fontkit);
   // Embed the complete static TrueType font. Some mobile PDF renderers omit
@@ -289,7 +294,7 @@ export async function makePdf({ label, trades, rows, analysis, strategies = [], 
   if(!review.tags.length)line('暂无错误标签',10);
   y-=9;
   section('交易明细',105);
-  let skipped=0;
+  let skipped=0,embedded=0;
   for(const [index,trade] of trades.entries()){
     const row=rows[index];
     context='交易明细';
@@ -317,35 +322,50 @@ export async function makePdf({ label, trades, rows, analysis, strategies = [], 
     for(const [key,label] of reviewTextFields)if(trade[key])line(label+'：'+trade[key]);
     for(const [key,label] of disciplineFields)if(typeof trade[key]==='boolean')line(label+'：'+(trade[key]?'是':'否'),10);
     if(row.mistake_tag_names?.length)line('错误标签：'+row.mistake_tag_names.join('、'));
-    if(selectedStages.length){
-      progress?.(index+1,trades.length);
-      const images=captured.images;
-      for(const image of images.filter(item=>selectedStages.includes(imageStage(item)))){
-        try{
-          const blob=unwrap(await client.storage.from('trade-images').download(image.storage_path));
-          const picture=await pdf.embedJpg(await toJpeg(blob));
-          const scaled=picture.scale(Math.min(bodyWidth/picture.width,320/picture.height,1));
-          const caption=stages[imageStage(image)]+' · '+(image.file_name??'交易截图');
-          const captionHeight=wrap(caption,9).length*15;
-          ensure(scaled.height+captionHeight+10);
-          line(caption,9,muted);
-          // Recheck after caption pagination, including unusually long filenames.
-          ensure(scaled.height+10);
-          page.drawImage(picture,{x:left+(bodyWidth-scaled.width)/2,y:y-scaled.height,width:scaled.width,height:scaled.height});
-          y-=scaled.height+10;
-        }catch{skipped++;}
+    for(const {image,stage,number} of manifest.byTrade.get(trade.id)){
+      progress?.(number,manifest.total);
+      const caption='截图 '+number+'/'+manifest.total+' · '+stages[stage]+' · '+(image.file_name??'交易截图');
+      let picture;
+      try{
+        const blob=unwrap(await client.storage.from('trade-images').download(image.storage_path));
+        verifyImageSize(blob,image);
+        picture=await pdf.embedJpg(await toJpeg(blob));
+      }catch{
+        skipped++;
+        line(caption+' · [无法读取，未嵌入]',9,negative);
+        continue;
       }
+      // Rendering/layout exceptions are not ordinary missing files: abort the
+      // report rather than count a potentially half-rendered screenshot.
+      const scaled=picture.scale(Math.min(bodyWidth/picture.width,320/picture.height,1));
+      const captionHeight=wrap(caption,9).length*15;
+      ensure(scaled.height+captionHeight+10);
+      line(caption,9,muted);
+      ensure(scaled.height+10);
+      page.drawImage(picture,{x:left+(bodyWidth-scaled.width)/2,y:y-scaled.height,width:scaled.width,height:scaled.height});
+      embedded++;
+      y-=scaled.height+10;
     }
     rule(left,right,y);y-=9;
   }
-  if(skipped)line('无法读取的截图：'+skipped+' 张',10,negative);
+  const completion=imageCompletion(manifest.total,embedded,skipped);
+  context='';
+  ensure(34);
+  line('截图完整性：应嵌入 '+completion.expected+' 张 · 已嵌入 '+completion.embedded+' 张 · 缺失 '+completion.skipped+' 张',10,skipped?negative:muted);
+  if(skipped){
+    line('无法读取的截图：'+skipped+' 张。本报告不完整，不得作为完整云端报告。',10,negative);
+    // A partial local PDF must not later appear verified by source metadata.
+    pdf.setSubject('TradeGo-incomplete-report');
+  }
   // Final page count is known only after all trade detail and image pages exist.
   const pages=pdf.getPages();
   pages.forEach((p,i)=>{
-    page=p;rule(left,right,43);
+    page=p;
+    if(skipped)text('不完整报告 · 缺失 '+skipped+' 张截图',left,52,9,negative);
+    rule(left,right,43);
     text('TradeGo 2.0 · 私有交易报告',left,29,9,muted);
     const label=(i+1)+' / '+pages.length;
     text(label,right-width(label,9),29,9,muted);
   });
-  return { file:new Blob([await pdf.save()],{type:'application/pdf'}), skipped };
+  return { file:new Blob([await pdf.save()],{type:'application/pdf'}), ...completion };
 }

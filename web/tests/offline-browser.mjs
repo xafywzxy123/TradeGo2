@@ -27,6 +27,7 @@ const reportObjects = new Map();
 const reportWrites = [];
 const imageFixtures=[];
 let imageFixtureBytes=null;
+let unavailableReportImage=null;
 const uploadedImageObjects=new Map();
 let failQueuedImageMetadata=false;
 let reportRevision='report.pdf';
@@ -125,6 +126,7 @@ try {
         assert.ok(start>=0&&end>start);uploadedImageObjects.set(key,body.subarray(start,end));return send({Key:'trade-images/'+key});
       }
       if(request.method()==='GET'&&uploadedImageObjects.has(key))return route.fulfill({status:200,contentType:'image/png',body:uploadedImageObjects.get(key)});
+      if(request.method()==='GET'&&key===unavailableReportImage)return route.fulfill({status:404,json:{message:'fixture image unavailable'}});
       if(request.method()==='GET'&&imageFixtureBytes&&imageFixtures.some(row=>row.storage_path===key)){
         return route.fulfill({status:200,contentType:'image/png',body:imageFixtureBytes});
       }
@@ -784,12 +786,42 @@ try {
   assert.ok(longText.includes('END-OF-LONG-REVIEW'));
   assert.equal((longText.match(/END-IMAGE\.png/g)||[]).length,2,'both screenshot captions survive pagination');
   assert.ok(!longText.includes('无法读取的截图'));
+  assert.ok(longText.includes('截图完整性：应嵌入2张·已嵌入2张·缺失0张'));
   const embeddedImages=execFileSync('pdfimages',['-list',longReport.path],{encoding:'utf8'}).split('\n').filter(row=>/^\s*\d+\s+\d+\s+image\s/.test(row));
   assert.equal(embeddedImages.length,2,'both actual image objects must be embedded');
   assert.ok(longText.includes('（续）'));
   assert.equal(reportWrites.length,3,'all-cycle long report must not overwrite private cycle report');
   execFileSync('python3',['tests/check-pdf-render.py',longReport.path],{stdio:'inherit'});
   console.log('PASS: PDF-only reports, unique trade totals, all/date/cycle scopes and mocked PDF overwrite/readback; long report pagination');
+  // Twelve additional screenshots, four stages, same captured trade. No cloud
+  // write during all-cycle export. Remove fixture extras before other UI tests.
+  const imageStart=imageFixtures.length;
+  for(let i=0;i<12;i++){
+    const stage=['entry','position','exit','other'][i%4];
+    imageFixtures.push({id:'bulk-pdf-'+i,trade_id:modern.id,storage_path:user.id+'/'+modern.id+'/'+stage+'/bulk-pdf-'+i+'.png',file_name:'BULK-PDF-'+i+'.png',size_bytes:imageFixtureBytes.length,created_at:'2026-12-01T12:00:00Z'});
+  }
+  const bulkReport=await download();
+  const bulkText=pdfText(bulkReport.path);
+  assert.ok(bulkText.includes('截图完整性：应嵌入14张·已嵌入14张·缺失0张'));
+  for(let i=0;i<12;i++)assert.ok(bulkText.includes('BULK-PDF-'+i+'.png'));
+  const bulkImages=execFileSync('pdfimages',['-list',bulkReport.path],{encoding:'utf8'}).split('\n').filter(row=>/^\s*\d+\s+\d+\s+image\s/.test(row));
+  assert.equal(bulkImages.length,14);
+  await writeFile('ui-screenshots/sample-multi-image-report.pdf',bulkReport.bytes);
+  execFileSync('python3',['tests/check-pdf-render.py',bulkReport.path],{stdio:'inherit'});
+  imageFixtures.splice(imageStart);
+  await scope.selectOption('cycle');
+  unavailableReportImage=imageFixtures[0].storage_path;
+  const writesBefore=reportWrites.length;
+  const incomplete=await download();
+  const incompleteText=pdfText(incomplete.path);
+  assert.ok(incompleteText.includes('截图完整性：应嵌入2张·已嵌入1张·缺失1张'));
+  assert.ok(incompleteText.includes('[无法读取，未嵌入]'));
+  const incompleteDoc=await PDFDocument.load(incomplete.bytes,{updateMetadata:false});
+  assert.equal(incompleteDoc.getSubject(),'TradeGo-incomplete-report');
+  assert.equal((incompleteText.match(/不完整报告·缺失1张截图/g)||[]).length,incompleteDoc.getPageCount());
+  assert.equal(reportWrites.length,writesBefore,'incomplete PDF must never replace cloud report');
+  unavailableReportImage=null;
+  console.log('PASS: 14 actual embedded images across four stages; missing file identifies incomplete PDF on every page and preserves latest cloud report');
   assert.equal(cleanupLockRequests,0,'no cleanup requests while HOLD');
   assert.deepEqual(forbiddenRequests,[],'no direct hard delete, mail dispatch or maintenance invocation');
   console.log('PASS: fixed product settings, retired controls absent across all nine routes, HOLD network restrictions');

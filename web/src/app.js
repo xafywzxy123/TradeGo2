@@ -938,10 +938,10 @@ function bindReports(cycle) {
         catch{if(stillHere())notice(form,'上传期间数据变化或校验失败，云端报告可能已过时，请重新生成。',true);return;}
       }
       if(!stillHere())return;
-      showFile(file,filename+'.pdf','本次生成');
+      showFile(file,filename+'.pdf',skipped?'不完整报告 · 缺失 '+skipped+' 张截图':'本次生成');
       downloadFile(file, filename + '.pdf');
       if (saved) notice(form, '已更新本周期最新 PDF。');
-      else if (skipped) notice(form, 'PDF 已下载。' + skipped + ' 张截图无法读取' +
+      else if (skipped) notice(form, 'PDF 已下载（不完整报告）。' + skipped + ' 张截图无法读取' +
         (scope === 'cycle' ? '，云端报告未覆盖。' : '。'), true);
       else if (scope !== 'cycle') notice(form, 'PDF 已下载。');
     });

@@ -287,3 +287,25 @@ test('report suppresses uncertain drawdown and does not invent dates or multi-cy
  assert.equal(all.capital,null);assert.equal(all.drawdown,null);
  assert.throws(()=>reportAnalysis([...rows,other],{cycle:{id:'cycle',initial_capital:'100.00'}}),/其他周期/);
 });
+
+import {buildImageManifest,verifyImageSize,imageCompletion} from '../src/pdf-integrity.js';
+test('PDF attachment manifest handles 100 selected images without duplicates or silent omissions',()=>{
+ const trades=[{id:'one'},{id:'two'}];
+ const items=Array.from({length:100},(_,i)=>({id:'img'+i,trade_id:'one',storage_path:'one/'+i,stage:i%2?'entry':'exit'}));
+ const details={one:{images:items},two:{images:[]}};
+ const all=buildImageManifest(trades,details,['entry','exit'],i=>i.stage);
+ assert.equal(all.total,100);assert.equal(all.byTrade.get('one').at(-1).number,100);
+ const entry=buildImageManifest(trades,details,['entry'],i=>i.stage);
+ assert.equal(entry.total,50);
+ assert.throws(()=>buildImageManifest(trades,{...details,two:{images:[items[0]]}},['entry','exit'],i=>i.stage),/重复或归属/);
+ assert.throws(()=>buildImageManifest(trades,{one:details.one},[],i=>i.stage),/缺少截图清单/);
+ assert.deepEqual(imageCompletion(100,99,1),{expected:100,embedded:99,skipped:1,complete:false});
+ assert.throws(()=>imageCompletion(100,99,0),/数量校验失败/);
+});
+test('PDF rejects empty or size-mismatched downloaded screenshots; legacy missing size allowed',()=>{
+ const bytes=new Blob(['abc']);
+ assert.doesNotThrow(()=>verifyImageSize(bytes,{size_bytes:3}));
+ assert.doesNotThrow(()=>verifyImageSize(bytes,{}));
+ assert.throws(()=>verifyImageSize(bytes,{size_bytes:2}),/大小/);
+ assert.throws(()=>verifyImageSize(new Blob([]),{}),/为空/);
+});
