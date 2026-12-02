@@ -75,7 +75,11 @@ jobs:
           # Never link or connect to a hosted project; the runner uses local default credentials.
           test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select to_regclass('public.trades') is null")" = t
           test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num')::int between 170000 and 179999")" = t
+          phase_b="supabase/migrations/20261202130841_enforce_tradego_session_access.sql"
           for migration in supabase/migrations/*.sql; do
+            # Legacy SQL fixtures predate session_id. Verify them at phase A.
+            # Phase B is the last formal migration and is replayed exactly once below.
+            if test "$migration" = "$phase_b"; then continue; fi
             echo "Replay $migration"
             # The captured baseline owns its explicit BEGIN/COMMIT.
             # Applied Supabase migrations expect one transaction per file.
@@ -97,7 +101,9 @@ jobs:
           test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select count(*) from auth.users")" = 0
           echo "PASS: isolated full Supabase migration replay and SQL regression"
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/session-inspection-phase-a-regression.sql
-          psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/tests/account-session-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 --single-transaction -f "$phase_b"
+          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/session-access-phase-b-regression.sql
+          echo "PASS: all formal migrations replayed through phase B"
           psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/tests/account-lifecycle-candidate.sql
           psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/tests/durable-cleanup-candidate.sql
           psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/tests/final-cleanup-candidate.sql

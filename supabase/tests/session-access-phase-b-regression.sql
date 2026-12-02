@@ -1,0 +1,53 @@
+DO $$
+DECLARE u uuid:=gen_random_uuid(); outsider uuid:=gen_random_uuid(); sa uuid:=gen_random_uuid(); sb uuid:=gen_random_uuid(); so uuid:=gen_random_uuid(); a uuid; c uuid; t uuid:=gen_random_uuid(); cash uuid; v integer; payload jsonb; tab text; n integer; path text;
+BEGIN
+ BEGIN
+  IF (SELECT count(*) FROM pg_policies WHERE policyname='tradego_live_session' AND permissive='RESTRICTIVE')<>14 OR has_function_privilege('anon','public.revoke_my_other_tradego_session(uuid)','EXECUTE') OR has_table_privilege('authenticated','tradego_session_api.revoked_sessions','INSERT') OR has_table_privilege('authenticated','public.trades','DELETE') OR to_regprocedure('public.lock_my_trade_cleanup(uuid,integer,text)') IS NOT NULL THEN RAISE EXCEPTION 'Phase B permission gate failed'; END IF;
+  INSERT INTO auth.users(id,email,raw_app_meta_data,raw_user_meta_data) VALUES (u,u::text||'@example.invalid','{}','{}'),(outsider,outsider::text||'@example.invalid','{}','{}');
+  INSERT INTO auth.sessions(id,user_id,created_at,updated_at,not_after) VALUES (sa,u,now(),now(),now()+interval '1 hour'),(sb,u,now(),now(),now()+interval '1 hour'),(so,outsider,now(),now(),now()+interval '1 hour');
+  PERFORM set_config('request.jwt.claim.sub',u::text,true);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',u,'session_id',sa,'role','authenticated')::text,true);
+  SET LOCAL ROLE authenticated;
+  SELECT id INTO STRICT a FROM public.accounts WHERE user_id=u AND is_default;
+  SELECT id INTO STRICT c FROM public.create_trading_cycle(a,'reset',100);
+  payload:=jsonb_build_object('account_id',a,'cycle_id',c,'symbol_code','XAUUSD','direction','long','final_net_pnl',5);
+  PERFORM public.save_trade_with_strategies(t,NULL,payload,ARRAY[]::uuid[]);
+  INSERT INTO public.cash_transactions(account_id,cycle_id,type,amount) VALUES(a,c,'deposit',7) RETURNING id INTO cash;
+  SELECT version INTO STRICT v FROM public.trades WHERE id=t;
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',u,'session_id',sb,'role','authenticated')::text,true);
+  IF NOT public.current_tradego_session_allowed() THEN RAISE EXCEPTION 'Second valid session denied'; END IF;
+  PERFORM public.save_trade_with_strategies(t,v,ARRAY[]::uuid[],ARRAY[]::uuid[],jsonb_build_object('review_notes','fixture B'));
+  IF (SELECT review_notes FROM public.trades WHERE id=t) IS DISTINCT FROM 'fixture B' THEN RAISE EXCEPTION 'Normal edit failed'; END IF;
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',u,'session_id',sa,'role','authenticated')::text,true);
+  BEGIN PERFORM public.revoke_my_other_tradego_session(sa); RAISE SQLSTATE 'TG902'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN PERFORM public.revoke_my_other_tradego_session(so); RAISE SQLSTATE 'TG902'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  IF NOT public.revoke_my_other_tradego_session(sb) THEN RAISE EXCEPTION 'Revoke failed'; END IF;
+  IF EXISTS(SELECT 1 FROM public.list_my_login_sessions() WHERE session_id=sb) THEN RAISE EXCEPTION 'Revoked session listed'; END IF;
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',u,'session_id',sb,'role','authenticated')::text,true);
+  IF public.current_tradego_session_allowed() THEN RAISE EXCEPTION 'Revoked session allowed'; END IF;
+  FOREACH tab IN ARRAY ARRAY['accounts','cash_transactions','mistake_tags','profiles','strategies','symbols','trade_images','trade_mistake_tags','trade_stop_history','trade_strategies','trades','trading_cycles','user_settings'] LOOP
+    EXECUTE format('SELECT count(*) FROM public.%I',tab) INTO n;
+    IF n<>0 THEN RAISE EXCEPTION 'Revoked SELECT permitted on %',tab; END IF;
+  END LOOP;
+  UPDATE public.trades SET deleted_at=now() WHERE id=t;
+  IF FOUND THEN RAISE EXCEPTION 'Revoked write allowed'; END IF;
+  UPDATE public.cash_transactions SET amount=9 WHERE id=cash;
+  IF FOUND THEN RAISE EXCEPTION 'Revoked cash write allowed'; END IF;
+  BEGIN PERFORM public.archive_trading_cycle(c); RAISE SQLSTATE 'TG902'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN PERFORM public.create_trading_cycle(a,'reset',0); RAISE SQLSTATE 'TG902'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  BEGIN PERFORM public.switch_trading_cycle(c,'carry'); RAISE SQLSTATE 'TG902'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  path:=u::text||'/'||t::text||'/entry/'||gen_random_uuid()::text||'.png';
+  BEGIN INSERT INTO storage.objects(bucket_id,name) VALUES('trade-images',path); RAISE SQLSTATE 'TG902'; EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',u,'session_id',sa,'role','authenticated')::text,true);
+  IF NOT public.current_tradego_session_allowed() OR (SELECT review_notes FROM public.trades WHERE id=t) IS DISTINCT FROM 'fixture B' OR (SELECT amount FROM public.cash_transactions WHERE id=cash) IS DISTINCT FROM 7::numeric THEN RAISE EXCEPTION 'Valid session affected'; END IF;
+  PERFORM public.archive_trading_cycle(c);
+  IF (SELECT ending_capital FROM public.trading_cycles WHERE id=c) IS DISTINCT FROM 112::numeric THEN RAISE EXCEPTION 'Archive balance failed'; END IF;
+  PERFORM set_config('request.jwt.claim.sub',outsider::text,true);
+  PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',outsider,'session_id',so,'role','authenticated')::text,true);
+  IF NOT public.current_tradego_session_allowed() OR EXISTS(SELECT 1 FROM public.trades WHERE id=t) THEN RAISE EXCEPTION 'Other account affected or leaked'; END IF;
+  RAISE SQLSTATE 'TG011';
+ EXCEPTION WHEN SQLSTATE 'TG011' THEN NULL;
+ END;
+ IF EXISTS(SELECT 1 FROM auth.users WHERE id IN(u,outsider)) OR EXISTS(SELECT 1 FROM auth.sessions WHERE id IN(sa,sb,so)) OR EXISTS(SELECT 1 FROM tradego_session_api.revoked_sessions WHERE session_id=sb) THEN RAISE EXCEPTION 'Fixture rollback failed'; END IF;
+END $$;
+SELECT 'PASS: phase B real catalog rollback fixture, owner/foreign/revoked session, 13 table denial, writes, storage RLS, cycle and unchanged balance' AS result;
