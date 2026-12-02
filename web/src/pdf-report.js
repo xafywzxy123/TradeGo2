@@ -249,6 +249,8 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
           const captionHeight=wrap(caption,9).length*15;
           ensure(scaled.height+captionHeight+10);
           line(caption,9,muted);
+          // Recheck after caption pagination, including unusually long filenames.
+          ensure(scaled.height+10);
           page.drawImage(picture,{x:left+(bodyWidth-scaled.width)/2,y:y-scaled.height,width:scaled.width,height:scaled.height});
           y-=scaled.height+10;
         }catch{skipped++;}

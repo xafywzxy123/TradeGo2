@@ -24,6 +24,8 @@ let insertRequests = 0;
 let optionalMail=true;
 const reportObjects = new Map();
 const reportWrites = [];
+const imageFixtures=[];
+let imageFixtureBytes=null;
 let reportRevision='report.pdf';
 let cleanupEnabled=false, cleanupJobs=[];
 let cleanupLockRequests=0;
@@ -73,6 +75,17 @@ try {
     if(url.pathname.endsWith('/user_settings')){
       if(request.method()==='PATCH')optionalMail=request.postDataJSON().optional_security_email;
       return send({optional_security_email:optionalMail});
+    }
+    if(url.pathname.endsWith('/trade_images')){
+      const tradeId=url.searchParams.get('trade_id')?.slice(3);
+      return send(imageFixtures.filter(row=>row.trade_id===tradeId));
+    }
+    if(url.pathname.includes('/storage/v1/object/')&&url.pathname.includes('/trade-images/')){
+      const key=url.pathname.split('/trade-images/')[1];
+      if(request.method()==='GET'&&imageFixtureBytes&&imageFixtures.some(row=>row.storage_path===key)){
+        return route.fulfill({status:200,contentType:'image/png',body:imageFixtureBytes});
+      }
+      return route.fulfill({status:404,json:{message:'Fixture image not found'}});
     }
     if(url.pathname.endsWith('/rpc/my_cycle_report_revision'))return send(reportRevision);
     if(url.pathname.endsWith('/rpc/my_trade_cleanup_status'))return send({enabled:cleanupEnabled,jobs:cleanupJobs});
@@ -623,18 +636,32 @@ try {
   assert.equal(reportObjects.size,1);
   // Long Chinese/ASCII review content exercises continuation labels, wrapping and multiple pages.
   modern.review_notes=('测试长复盘记录 XAUUSD 123456789.01 USD，风险保护与纪律执行。').repeat(75)+' END-OF-LONG-REVIEW';
+  // A synthetic screenshot, generated in the browser; no real user data.
+  imageFixtureBytes=Buffer.from(await page.evaluate(()=>{
+    const c=document.createElement('canvas');c.width=540;c.height=960;
+    const ctx=c.getContext('2d');ctx.fillStyle='#17212f';ctx.fillRect(0,0,540,960);
+    ctx.fillStyle='#ffffff';ctx.font='32px sans-serif';ctx.fillText('TradeGo test image',24,90);
+    ctx.strokeStyle='#22c55e';ctx.lineWidth=8;ctx.beginPath();ctx.moveTo(24,800);ctx.lineTo(240,500);ctx.lineTo(320,650);ctx.lineTo(510,170);ctx.stroke();
+    return c.toDataURL('image/png').split(',')[1];
+  }),'base64');
+  const longImageName='截图边界测试'+('中文图片名称ABC123-'.repeat(14)).slice(0,170)+'END-IMAGE.png';
+  for(const [i,stage] of ['entry','exit'].entries())imageFixtures.push({id:'fixture-image-'+i,trade_id:modern.id,storage_path:user.id+'/'+modern.id+'/'+stage+'/fixture-'+i+'.png',file_name:longImageName,size_bytes:imageFixtureBytes.length,created_at:'2026-12-01T12:00:00Z'});
   const reportBeforeLong=await reportForm.elementHandle();
   await page.getByRole('button',{name:'刷新',exact:true}).click();
   await page.waitForFunction(el=>!el.isConnected,reportBeforeLong);
   await reportForm.waitFor({state:'visible'});
   await scope.selectOption('all');
-  for(const box of await reportForm.locator('[name=stages]').all())await box.uncheck();
+  for(const box of await reportForm.locator('[name=stages]').all())await box.check();
   const longReport=await download();
   await writeFile('ui-screenshots/sample-long-report.pdf',longReport.bytes);
   execFileSync('pdftoppm',['-r','96','-png',longReport.path,'ui-screenshots/sample-long-report'],{stdio:'inherit'});
   const longText=pdfText(longReport.path);
   assert.equal((longText.match(/123456789\.01/g)||[]).length,75,'every long-note numeric token must survive extraction');
   assert.ok(longText.includes('END-OF-LONG-REVIEW'));
+  assert.equal((longText.match(/END-IMAGE\.png/g)||[]).length,2,'both screenshot captions survive pagination');
+  assert.ok(!longText.includes('无法读取的截图'));
+  const embeddedImages=execFileSync('pdfimages',['-list',longReport.path],{encoding:'utf8'}).split('\n').filter(row=>/^\s*\d+\s+\d+\s+image\s/.test(row));
+  assert.equal(embeddedImages.length,2,'both actual image objects must be embedded');
   assert.ok(longText.includes('（续）'));
   assert.equal(reportWrites.length,3,'all-cycle long report must not overwrite private cycle report');
   execFileSync('python3',['tests/check-pdf-render.py',longReport.path],{stdio:'inherit'});
