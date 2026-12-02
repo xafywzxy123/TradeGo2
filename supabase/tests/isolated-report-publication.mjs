@@ -31,6 +31,9 @@ export async function verifyAtomicReportPublication({admin,make,key,ok,login,fix
  const current=await state(a);assert.equal(current.generation,winner.id);assert.deepEqual(await state(b),current);
  assert.deepEqual(ok(await commit(a,winner,winnerFile),'lost commit response retry'),current);
  assert((await commit(b,loser,results[0].error?bytes('A'):bytes('B'))).error,'stale commit accepted');
+ assert((await bucketB.download(basePath+loser.filename)).error,'losing stage remains readable');
+ const losers=ok(await admin.rpc('retired_report_objects'),'loser cleanup manifest');
+ assert(losers.includes(basePath+loser.filename));assert(!losers.includes(basePath+winner.filename));
  assert((await bucketA.download(basePath+legacy.filename)).error,'legacy remains visible');
  assert.equal(await ok(await bucketB.download(basePath+current.filename),'winner bytes').text(),await winnerFile.text());
  assert((await upload(bucketA,current.filename,bytes('tampered'),true)).error,'published overwrite allowed');
@@ -42,7 +45,7 @@ export async function verifyAtomicReportPublication({admin,make,key,ok,login,fix
  ok(await upload(bucketB,next.filename,newFile),'next staged');ok(await commit(b,next,newFile),'next committed');
  assert((await bucketA.download(basePath+current.filename)).error,'retired generation readable');
  const garbage=ok(await admin.rpc('retired_report_objects'),'garbage manifest');
- assert(garbage.includes(basePath+legacy.filename)&&garbage.includes(basePath+current.filename));
+ assert(garbage.includes(basePath+legacy.filename)&&garbage.includes(basePath+current.filename)&&garbage.includes(basePath+loser.filename));
  assert(!garbage.includes(basePath+next.filename));
  ok(await admin.storage.from('trade-reports').remove(garbage.filter(p=>p.startsWith(basePath))),'retired GC');
  assert.equal(await ok(await bucketB.download(basePath+next.filename),'latest preserved').text(),await newFile.text());

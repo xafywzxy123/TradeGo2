@@ -59,6 +59,9 @@ BEGIN
  -- data freshness is a separate client snapshot check, not a security boundary.
  UPDATE tradego_session_api.report_publications SET state='retired' WHERE cycle_id=p_cycle AND user_id=owner AND epoch=reservation.epoch AND state='published';
  UPDATE tradego_session_api.report_publications SET state='published' WHERE id=p_id;
+ -- All competing reservations in this epoch now have a stale base. Retire
+ -- under the same cycle lock, so their paths can never become current.
+ UPDATE tradego_session_api.report_publications SET state='retired' WHERE cycle_id=p_cycle AND user_id=owner AND epoch=reservation.epoch AND state='pending';
  RETURN tradego_session_api.publication_state(p_cycle);
 END $$;
 -- The fingerprint is provenance metadata supplied by the owner. It is not
@@ -120,22 +123,35 @@ BEGIN
  WHERE o.bucket_id='trade-images' AND starts_with(o.name,j.user_id::text||'/'||j.trade_id::text||'/') AND NOT EXISTS(SELECT 1 FROM public.trade_images i WHERE i.storage_path=o.name);
  SELECT coalesce(jsonb_agg(o.name ORDER BY o.name),'[]'::jsonb) INTO reports FROM storage.objects o
  WHERE o.bucket_id='trade-reports' AND starts_with(o.name,j.user_id::text||'/'||j.cycle_id::text||'/') AND o.name<>current_path
- AND NOT EXISTS(SELECT 1 FROM tradego_session_api.report_publications p WHERE p.user_id=j.user_id AND p.cycle_id=j.cycle_id AND p.epoch=epoch AND p.state='pending' AND p.expires_at>now()
+ AND NOT EXISTS(SELECT 1 FROM tradego_session_api.report_publications p WHERE p.user_id=j.user_id AND p.cycle_id=j.cycle_id AND p.epoch=epoch AND p.state='pending'
  AND o.name=j.user_id::text||'/'||j.cycle_id::text||'/report-pub-'||p.id::text||'.pdf');
  RETURN jsonb_build_object('image_paths',imgs,'report_paths',reports);
 END $$;
 -- Service-only garbage collection manifest; never mutate storage.objects via SQL.
 CREATE FUNCTION tradego_session_api.retired_report_objects() RETURNS jsonb
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
- SELECT coalesce(jsonb_agg(name ORDER BY name),'[]'::jsonb) FROM (
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $
+DECLARE c record; result jsonb;
+BEGIN
+ -- Never select a merely expired pending file for deletion. Fence expiration
+ -- with the same cycle lock used by commit and Storage INSERT. A GC manifest
+ -- can contain only terminal generations that can never become current.
+ FOR c IN SELECT x.id FROM public.trading_cycles x
+ WHERE EXISTS(SELECT 1 FROM tradego_session_api.report_publications p WHERE p.cycle_id=x.id AND p.state='pending' AND p.expires_at<=clock_timestamp())
+ ORDER BY x.id FOR UPDATE OF x SKIP LOCKED LOOP
+  UPDATE tradego_session_api.report_publications SET state='retired'
+  WHERE cycle_id=c.id AND state='pending' AND expires_at<=clock_timestamp();
+ END LOOP;
+ SELECT coalesce(jsonb_agg(name ORDER BY name),'[]'::jsonb) INTO result FROM (
  SELECT o.name FROM storage.objects o JOIN tradego_session_api.report_publications p ON o.name=p.user_id::text||'/'||p.cycle_id::text||'/report-pub-'||p.id::text||'.pdf'
- WHERE o.bucket_id='trade-reports' AND (p.state='retired' OR (p.state='pending' AND p.expires_at<=now()))
+ WHERE o.bucket_id='trade-reports' AND p.state='retired'
  UNION
  SELECT o.name FROM storage.objects o JOIN tradego_session_api.report_publications p ON o.name=p.user_id::text||'/'||p.cycle_id::text||'/'||p.epoch
  WHERE o.bucket_id='trade-reports' AND p.state='published'
- ) q $$;
+ ) q;
+ RETURN result;
+END $;
 CREATE FUNCTION public.retired_report_objects() RETURNS jsonb
-LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' RETURN tradego_session_api.retired_report_objects();
+LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path='' RETURN tradego_session_api.retired_report_objects();
 REVOKE ALL ON FUNCTION tradego_session_api.retired_report_objects(),public.retired_report_objects() FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION tradego_session_api.retired_report_objects(),public.retired_report_objects() TO service_role;
 NOTIFY pgrst,'reload schema';
