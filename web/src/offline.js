@@ -56,3 +56,9 @@ export function normalizeQueuedTrade(entry) {
   }
   return { ...entry, payload, strategyIds: [...strategyIds] };
 }
+
+// Local safety gate; other devices' unsynchronized local queues are not server-visible.
+export function assertCycleSealReady(entries,online){
+  if(!online)throw new Error('请联网后再封存周期。');
+  if(!Array.isArray(entries)||entries.length)throw new Error('本机还有待同步交易，请先处理全部待同步记录，再封存周期。');
+}

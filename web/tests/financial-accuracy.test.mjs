@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {summarize,curves,serverInput} from '../src/metrics.js';
+import {tradeStatistics,groupTrades,strategyBreakdown,symbolBreakdown} from '../src/analytics.js';
+import {dashboardDays} from '../src/dashboard.js';
+import {analysisSeries,filterAnalytics} from '../src/analytics-view.js';
+import {calendarMonth} from '../src/calendar-view.js';
+import {assertCycleSealReady} from '../src/offline.js';
+
+// Independent hand-calculated fixture: 4 trades + 3 non-trade cash events.
+// The existing win-rate convention and USD drawdown are retained pending final confirmation.
+const rows=[30,-10,0,20].map((p,i)=>({
+ id:String(i),cycle_id:'cycle',symbol_code:i===1?'BTCUSD':'XAUUSD',
+ final_net_pnl:p,closed_at:'2026-12-0'+(i+1)+'T12:00:00Z',
+ created_at:'2026-12-05T00:00:00Z',r_multiple:[3,-1,0,null][i],
+ strategy_ids:i===0?['s1','s2']:[],
+}));
+const flows=[{type:'deposit',amount:40,occurred_at:'2026-12-01T13:00:00Z'},
+ {type:'withdrawal',amount:15,occurred_at:'2026-12-02T13:00:00Z'},
+ {type:'adjustment',amount:-5,occurred_at:'2026-12-03T13:00:00Z'}];
+test('independent hand-calculated USD fixture, exact totals and ratios across modules',()=>{
+ const s=tradeStatistics(rows);
+ assert.equal(s.net,40);assert.equal(s.wins,2);assert.equal(s.losses,1);assert.equal(s.breakeven,1);
+ assert.equal(s.winRate,.5);assert.equal(s.profitFactor,5);assert.equal(s.averageWin,25);
+ assert.equal(s.averageLoss,10);assert.equal(s.payoffRatio,2.5);assert.equal(s.expectancy,10);
+ assert.equal(s.meanR,2/3);assert.equal(s.drawdown,10);
+ assert.deepEqual(curves(100,rows,flows).at(-1),{trading:140,equity:160});
+ assert.equal(dashboardDays(100,rows,flows).at(-1).equity,160);
+ assert.equal(dashboardDays(100,rows,flows).at(-1).pnl,40);
+ assert.equal(calendarMonth(rows,'2026-12').stats.net,40);
+ assert.equal(analysisSeries(rows,'month')[0].cumulative,40);
+ assert.equal(groupTrades(rows,'day').reduce((n,g)=>n+g.net,0),40);
+ assert.equal(symbolBreakdown(rows).reduce((n,g)=>n+g.net,0),40);
+ assert.equal(strategyBreakdown(rows,[]).filter(g=>g.id).length,2);
+ assert.equal(filterAnalytics(rows,{scope:'all',strategies:['s1','s2']}).length,1);
+});
+test('empty, only wins, only losses, breakeven, and missing R are distinct',()=>{
+ assert.equal(summarize([]).winRate,null);assert.equal(summarize([]).profitFactor,null);
+ assert.equal(summarize([rows[0]]).profitFactor,Infinity);assert.equal(summarize([rows[1]]).profitFactor,0);
+ assert.equal(summarize([rows[2]]).profitFactor,null);assert.equal(summarize([rows[2]]).meanR,0);
+ assert.equal(summarize([rows[3]]).meanR,null);
+ assert.equal(tradeStatistics([rows[1]]).drawdown,10);
+});
+test('10,000 fractional-dollar records accumulate in cents, not repeated float additions',()=>{
+ const many=Array.from({length:10000},(_,i)=>({id:String(i),final_net_pnl:i%2?'0.03':'-0.01',created_at:'2026-12-01T00:00:00Z'}));
+ assert.equal(summarize(many).net,100);assert.equal(summarize(many).profitFactor,3);
+ assert.equal(curves(0,many,[]).at(-1).equity,100);
+});
+test('missing close date never appears on daily curves, date filters or calendar; full balance retains it',()=>{
+ const undated={...rows[0],id:'unknown',closed_at:null,created_at:'2026-11-30T23:30:00Z',final_net_pnl:7};
+ const deleted={...rows[1],id:'deleted',deleted_at:'2026-12-03T00:00:00Z',final_net_pnl:999};
+ const set=[...rows,undated];
+ assert.equal(tradeStatistics(set).net,47);
+ assert.equal(curves(100,set,flows).at(-1).equity,167);
+ const dated=dashboardDays(100,[...set,deleted],flows);
+ assert.equal(dated.at(-1).equity,160);assert.equal(dated.at(-1).pnl,40);
+ assert.ok(!dated.flatMap(r=>r.trades).some(t=>t.id==='unknown'||t.id==='deleted'));
+ assert.deepEqual(dashboardDays(100,[undated],[]),[]);
+ assert.equal(calendarMonth(set,'2026-12').count,4);
+ assert.equal(filterAnalytics(set,{scope:'date'}).length,4);
+ assert.equal(filterAnalytics(set,{scope:'all'}).length,5);
+ assert.equal(analysisSeries(set,'month')[0].cumulative,40);
+});
+test('UTC+2 boundary and Monday grouping around a year boundary',()=>{
+ const a={...rows[0],closed_at:'2026-12-31T21:59:59Z'};
+ const b={...rows[1],closed_at:'2026-12-31T22:00:00Z'};
+ assert.equal(serverInput(a.closed_at).slice(0,10),'2026-12-31');
+ assert.equal(serverInput(b.closed_at).slice(0,10),'2027-01-01');
+ assert.deepEqual(groupTrades([a,b],'year').map(x=>[x.key,x.net]),[['2026',30],['2027',-10]]);
+ assert.deepEqual(groupTrades([a,b],'week').map(x=>[x.key,x.net]),[['2026-12-28',20]]);
+});
+test('seal rejects pending or malformed local queue and offline state',()=>{
+ assert.throws(()=>assertCycleSealReady([{id:'pending'}],true),/待同步/);
+ assert.throws(()=>assertCycleSealReady([],false),/联网/);
+ assert.throws(()=>assertCycleSealReady(null,true),/待同步/);
+ assert.doesNotThrow(()=>assertCycleSealReady([],true));
+});

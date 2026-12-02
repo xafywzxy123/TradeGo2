@@ -2,7 +2,7 @@ import {tradeDay,periodKey,groupTrades,strategyIdsOf} from './analytics.js';
 // View-only helpers. Existing metrics and final_net_pnl remain authoritative.
 export function filterAnalytics(trades,{cycle,scope='cycle',from='',to='',symbol='',direction='',strategies=[]}={}){
  return trades.filter(t=>!t.deleted_at&&(scope!=='cycle'||t.cycle_id===cycle)
-   &&(scope!=='date'||((from||to)?tradeDay(t)&&(!from||tradeDay(t)>=from)&&(!to||tradeDay(t)<=to):true))
+   &&(scope!=='date'||(tradeDay(t)&&(!from||tradeDay(t)>=from)&&(!to||tradeDay(t)<=to)))
    &&(!symbol||t.symbol_code===symbol)&&(!direction||t.direction===direction)
    &&(!strategies.length||strategies.some(id=>id==='none'?!strategyIdsOf(t).length:strategyIdsOf(t).includes(id))));
 }

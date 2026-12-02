@@ -4,7 +4,7 @@ import {filterAnalytics,analysisSeries,behaviorStats} from './analytics-view.js'
 import { dashboardDays, dashboardWindow } from './dashboard.js';
 import { stopTimeline, stopPayload } from './stop-history.js';
 import { disciplineFields, reviewTextFields, reviewPayload, reviewStatusLabel, reviewBreakdown } from './review.js';
-import { offlineStore, syncQueuedTrades } from './offline.js';
+import { offlineStore, syncQueuedTrades, assertCycleSealReady } from './offline.js';
 import { bindPwaControls, pwaControls, checkAppUpdate } from './install.js';
 import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport, cycleReportRevision, assertReportRevision, samePdfBytes, previewPdf, sharePdf } from './reports.js';
 import { calendarDays, groupTrades, shiftMonth, strategyBreakdown, strategyIdsOf, symbolBreakdown, tradeDay, tradeStatistics } from './analytics.js';
@@ -325,7 +325,7 @@ function render() {
     ${state.page==='trades'?renderTradeFilters()+metricCards([['总交易笔数',filtered.length],['总净盈亏',money(filteredStats.net),pnlTone(filteredStats.net)],['胜率',rateText(filteredStats.winRate)],['PF',pfText(filteredStats.profitFactor)]],'trade-metrics'):''}
     ${state.page === 'funds' ? renderFunds(cycle, account, flows, points, cycles, live) :
     state.page === 'library' ? renderLibrary(strategies, tags, trades.filter(t=>!t.deleted_at)) :
-    state.page === 'analytics' ? renderAnalytics(analysisTrades, strategies, tags, equityCycles, equityCycle, equityRows) :
+    state.page === 'analytics' ? renderAnalytics(analysisTrades, strategies, tags, equityCycles, equityCycle, equityRows, trades.filter(t=>t.cycle_id===equityCycle?.id&&!t.deleted_at&&!t.closed_at)) :
     state.page === 'calendar' ? renderCalendar(live, month, state.day, today) :
     state.page === 'reports' ? renderDataCenter(cycle,trades,cycles,entries) :
     state.page==='settings'?renderSettings(account,entries):
@@ -552,8 +552,20 @@ function render() {
   root.querySelectorAll('[data-cash]').forEach(button => button.onclick = () => {
     cashEditor(cycle, flows.find(flow => flow.id === button.dataset.cash));
   });
-  const archiveSelected=()=>openEditor('封存周期', `<p>封存「${html(title(cycle))}」后，将结算并锁定本期交易和资金流水。</p>`,
-    '确认封存', async () => unwrap(await client.rpc('archive_trading_cycle', { p_cycle_id: cycle.id })));
+  const archiveSelected=()=>{
+    const owner=state.user?.id;
+    const guard=()=>{
+      if(!owner||state.user?.id!==owner||offlineMode)throw Error('请联网并重新确认当前登录账户。');
+      assertCycleSealReady(storeFor(owner).list(),navigator.onLine);
+    };
+    try{guard();}catch(error){notice(root.querySelector('main'),error.message,true);return;}
+    openEditor('封存周期', `<p>封存「${html(title(cycle))}」后，将结算并锁定本期交易和资金流水。</p><p class="muted">其他设备的离线交易不能由本机自动检测。请先确认所有设备已完成同步。</p><label class="check"><input name="devices_synced" type="checkbox" required>我已确认其他设备没有待同步交易</label>`,
+      '确认封存', async form => {
+        guard();
+        if(!form.has('devices_synced'))throw Error('请确认其他设备已完成同步。');
+        return unwrap(await client.rpc('archive_trading_cycle', { p_cycle_id: cycle.id }));
+      });
+  };
   bind('#archive',archiveSelected);
   bindReports(cycle);
   bindPwaControls(installInstructions);
@@ -581,10 +593,11 @@ function renderDashboard(cycle,account,live,flows,points,metric,rows){
  const rate=initial>0?100*metric.net/initial:null;
  const selected=rows.find(r=>r.day===state.dashboardDay);
  const latest=[...live].sort((a,b)=>Date.parse(b.closed_at??b.created_at)-Date.parse(a.closed_at??a.created_at)).slice(0,5);
+ const undated=live.filter(t=>!t.closed_at);
  const optionalMoney=value=>value==null?'—':money(value);
  const rangeButtons=Object.entries({week:'1周',month:'1月',quarter:'3月',all:'全部'}).map(([id,label])=>`<button type="button" data-dash-range="${id}" aria-pressed="${state.dashboardRange===id}">${label}</button>`).join('');
  return `<section class="card capital-hero"><div class="section-head"><h2>账户资金 · USD</h2><span class="muted">${cycle?.status==='archived'?'已封存':'所选周期'}</span></div>
- <div class="capital-main"><div><span class="muted">当前权益</span><strong class="capital-total">${money(equity)}</strong></div><div class="capital-spark">${points.length>1?sparkline(points.map(p=>p.equity)):'<span class="muted">暂无走势</span>'}</div></div>
+ <div class="capital-main"><div><span class="muted">当前权益</span><strong class="capital-total">${money(equity)}</strong></div><div class="capital-spark">${!undated.length&&points.length>1?sparkline(points.map(p=>p.equity)):'<span class="muted">'+(undated.length?'存在未填平仓时间的交易':'暂无走势')+'</span>'}</div></div>
  <div class="capital-meta"><div><span>周期初始资金</span><strong>${money(initial)}</strong></div><div><span>累计净盈亏</span><strong class="${pnlTone(metric.net)}">${money(metric.net)} ${rate==null?'':`<small>${rate>0?'+':''}${rate.toFixed(2)}%</small>`}</strong></div></div></section>
  ${metricCards([['胜率',rateText(metric.winRate),'','◉'],['PF',pfText(metric.profitFactor),'','∑'],['最大回撤',live.length?money(metric.drawdown):'—',metric.drawdown>0?'negative':'','↘'],['交易笔数',live.length,'','▥']],'core-metrics')}
  <div class="dashboard-trend-layout"><div class="dashboard-trends">
@@ -594,7 +607,7 @@ function renderDashboard(cycle,account,live,flows,points,metric,rows){
  <section class="card chart trend-panel"><div class="section-head"><h2>资金变化曲线</h2><span class="muted">含资金流水</span></div><p class="chart-note muted">与上方日期范围一致 · USD</p>
  ${rows.length?'<canvas id="chart" role="img" aria-label="资金曲线图，点击日期查看交易"></canvas>':'<div class="empty">暂无交易或资金流水</div>'}
  ${rows.length?`<label class="chart-day-label">查看当日交易<select id="dashboard-day"><option value="">选择日期</option>${rows.map(r=>`<option value="${r.day}" ${selected?.day===r.day?'selected':''}>${r.day} · ${r.trades.length}笔</option>`).join('')}</select></label>`:''}
- ${live.some(t=>!t.closed_at)?'<p class="muted chart-note">未填写平仓时间的交易按记录创建日期绘制，与现有资金曲线口径一致。</p>':''}</section>
+ ${undated.length?'<p class="muted chart-note">'+undated.length+' 笔未填平仓时间，净盈亏 '+money(tradeStatistics(undated).net)+'。计入总统计与当前权益，不计入日期曲线；曲线期末可能与当前权益不同。</p>':''}</section>
  ${selected?`<section class="card"><div class="section-head"><h2>${selected.day} 当日交易</h2><span class="muted">${selected.trades.length} 笔</span></div>${renderTable(selected.trades,false,'当天没有交易（仅资金流水）')}</section>`:''}
  </div><aside class="dashboard-side">${renderDistribution(live)}${renderSymbolBreakdown(live)}</aside></div>
  <div class="dashboard-bottom"><section class="card recent-trades"><div class="section-head"><h2>最近交易</h2><button class="text-link" data-page="trades">查看全部 →</button></div>${renderTable(latest,false)}</section>
@@ -646,7 +659,7 @@ function trendSvg(rows,key,{bars=false,label='趋势图'}={}){
  '<polyline points="'+line+'" fill="none" stroke="'+color+'" stroke-width="2.5" stroke-linejoin="round"/>'+
  rows.map((r,i)=>'<circle cx="'+x(i)+'" cy="'+y(r[key])+'" r="'+(rows.length>20?2:3.5)+'" fill="'+color+'"><title>'+html((r.key??r.day)+' '+money(r[key]))+'</title></circle>'+((i%step===0||i===rows.length-1)?'<text x="'+x(i)+'" y="184" text-anchor="'+(i===rows.length-1?'end':'middle')+'">'+html(r.key??r.day)+'</text>':'')).join('')+'</svg>';
 }
-function renderAnalytics(trades,strategies,tags,equityCycles,equityCycle,equityRows){
+function renderAnalytics(trades,strategies,tags,equityCycles,equityCycle,equityRows,equityUndated=[]){
  const summary=tradeStatistics(trades),groups=analysisSeries(trades,state.period),missing=trades.filter(t=>!t.closed_at).length;
  const opt=value=>value==null?'—':money(value),signed=value=>value==null?'—':money(value);
  const rows=groups.find(g=>g.key===state.analysisGroup);
@@ -667,7 +680,7 @@ function renderAnalytics(trades,strategies,tags,equityCycles,equityCycle,equityR
  const directionRows=['long','short'].map(dir=>{const set=trades.filter(t=>t.direction===dir),s=tradeStatistics(set);return '<li><span>'+(dir==='long'?'做多':'做空')+' · '+set.length+' 笔 · 胜率 '+rateText(s.winRate)+'</span><strong class="'+pnlTone(s.net)+'">'+money(s.net)+'</strong></li>';}).join('');
  return filters+nav+'<div id="analysis-overview">'+cardMetrics+extra+'<section class="card analysis-trend"><div class="section-head"><h2>净盈亏走势</h2>'+period+'</div><p class="muted chart-note">'+summary.wins+' 盈 · '+summary.losses+' 亏 · '+summary.breakeven+' 保本 · 最近最多 30 组（周一为周起点）'+(missing?' · '+missing+' 笔无平仓时间仅计入汇总':'')+'</p><div class="analysis-legend"><span class="legend-blue">盈利组</span><span class="legend-red">亏损组</span><span class="legend-gray">保本组</span><span class="legend-gold">累计净盈亏</span></div>'+trendSvg(groups,'cumulative',{bars:true,label:'分组净盈亏与累计净盈亏'})+groupSelector+'</section>'+
  (rows?'<section id="analysis-group-detail" class="card"><h2>'+html(rows.key)+' 对应交易 · '+rows.count+' 笔</h2>'+renderTable(rows.trades,false)+'</section>':'')+
- '<div class="analysis-curve-grid"><section class="card"><h2>资金变化曲线</h2><p class="muted chart-note">实际周期权益，包含全部正式交易及资金流水；仅按周期、日期限制，不按品种／方向／策略过滤。不拼接不同周期本金。</p>'+equityPicker+trendSvg(equityRows.slice(-90),'equity',{label:'实际资金变化曲线'})+'</section><section class="card"><h2>回撤曲线</h2><p class="muted chart-note">筛选交易累计净盈亏至历史峰值的回撤，各组期末值；不含存取款，缺平仓时间仅计入总最大回撤。</p>'+trendSvg(groups,'drawdown',{label:'分组期末回撤曲线'})+'</section></div></div>'+
+ '<div class="analysis-curve-grid"><section class="card"><h2>资金变化曲线</h2><p class="muted chart-note">按真实日期绘制周期资金：有平仓时间的交易及资金流水；不按品种／方向／策略过滤，不拼接不同周期本金。</p>'+(equityUndated.length?'<p class="muted chart-note">'+equityUndated.length+' 笔无平仓时间（净盈亏 '+money(tradeStatistics(equityUndated).net)+'）未纳入日期曲线，仍计入实际权益。</p>':'')+equityPicker+trendSvg(equityRows.slice(-90),'equity',{label:'实际资金变化曲线'})+'</section><section class="card"><h2>回撤曲线</h2><p class="muted chart-note">筛选交易累计净盈亏至历史峰值的回撤，各组期末值；不含存取款，缺平仓时间仅计入总最大回撤。</p>'+trendSvg(groups,'drawdown',{label:'分组期末回撤曲线'})+'</section></div></div>'+
  '<div class="analysis-details"><div id="analysis-symbols">'+renderDistribution(trades)+renderSymbolBreakdown(trades)+'</div><div id="analysis-strategies-section">'+rank+renderStrategyBreakdown(trades,strategies)+'</div></div>'+
  '<section id="analysis-behavior" class="card"><h2>交易行为分析</h2>'+metricCards([['平均持仓时间',hold,'','◷'],['最佳交易',signed(b.best),pnlTone(b.best),'★'],['最差交易',signed(b.worst),pnlTone(b.worst),'!']],'behavior-kpis')+'<p class="muted chart-note">持仓时间仅统计有效开平仓时间：'+b.durationCount+' 笔。</p><h3>多空表现</h3><ul class="catalog">'+directionRows+'</ul></section>'+renderReviewBreakdown(trades,tags);
 }
@@ -1120,7 +1133,7 @@ function renderFunds(cycle,account,flows,points,cycles,live){
  const latest=[...flows].filter(f=>!state.cashFilter||f.type===state.cashFilter).sort((a,b)=>Date.parse(b.occurred_at)-Date.parse(a.occurred_at));
  const capital='<section class="card capital-hero funds-hero"><div class="section-head"><h2>周期资金 · USD</h2><span class="muted">'+(cycle?(active?'进行中':'已封存 · 只读'):'未创建周期')+'</span></div><span class="muted">当前权益</span><strong class="capital-total">'+(cycle?money(equity):'—')+'</strong><div class="capital-meta"><div><span>周期初始资金</span><strong>'+(cycle?money(cycle.initial_capital):'—')+'</strong></div><div><span>累计交易净盈亏</span><strong class="'+pnlTone(metric.net)+'">'+(cycle?money(metric.net):'—')+'</strong></div></div></section>';
  const cards=metricCards([['累计入金',cycle?money(deposit):'—','positive','↙'],['累计出金',cycle?money(withdrawal):'—','','↗'],['累计调整',cycle?money(adjustment):'—',pnlTone(adjustment),'±'],['净资金流水',cycle?money(net):'—',pnlTone(net),'∑']],'funds-metrics');
- const chart='<section class="card funds-chart"><div class="section-head"><h2>资金变化曲线</h2><span class="muted">USD</span></div><p class="muted chart-note">周期初始资金 + 交易净盈亏 + 净资金流水；包含真实入金、出金和调整，不跨周期拼接。</p>'+trendSvg(rows,'equity',{label:'周期资金变化曲线'})+'</section>';
+ const chart='<section class="card funds-chart"><div class="section-head"><h2>资金变化曲线</h2><span class="muted">USD</span></div><p class="muted chart-note">按真实日期绘制已知平仓交易及资金流水，不跨周期拼接；未填平仓时间的交易只计入当前权益。</p>'+(live.some(t=>!t.closed_at)?'<p class="muted chart-note">未填平仓时间 '+live.filter(t=>!t.closed_at).length+' 笔，净盈亏 '+money(tradeStatistics(live.filter(t=>!t.closed_at)).net)+'，未分配至日期曲线。</p>':'')+trendSvg(rows,'equity',{label:'周期资金变化曲线'})+'</section>';
  const table=latest.length?'<div class="table-wrap funds-table"><table><thead><tr><th>时间 · UTC+2</th><th>类型</th><th>变动</th><th>备注</th>'+(active?'<th>操作</th>':'')+'</tr></thead><tbody>'+latest.map(f=>'<tr><td class="cash-time">'+dateText(f.occurred_at)+'</td><td class="cash-type"><span class="library-status">'+html(cashTypes[f.type])+'</span></td><td class="cash-value '+pnlTone(cashDelta(f))+'">'+money(cashDelta(f))+'</td><td class="flow-note">'+html(f.note||'—')+'</td>'+(active?'<td class="cash-action"><button class="row-action" data-cash="'+html(f.id)+'">编辑</button></td>':'')+'</tr>').join('')+'</tbody></table></div>':'<div class="empty">没有符合条件的资金流水</div>';
  const ledger='<section class="card"><div class="section-head"><h2>资金流水</h2>'+(active?'<button class="primary" id="new-cash">＋ 新增流水</button>':'')+'</div><div class="fund-ledger-filter"><label>流水类型<select id="cash-filter"><option value="">全部类型</option>'+Object.entries(cashTypes).map(([id,label])=>'<option value="'+id+'" '+(state.cashFilter===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label><span class="muted">'+latest.length+' 笔</span></div>'+table+'</section>';
  const history='<section class="card"><div class="section-head"><h2>交易周期</h2>'+(!anyActive?'<button class="primary" id="fund-new-cycle">新建周期</button>':active?'<button id="fund-archive">封存当前周期</button>':'')+'</div><p class="muted chart-note">不限笔数，仅手动封存。封存后只读；下一周期可承接非负期末资金或手动设置初始资金。</p>'+(!cycles.length?'<div class="empty">暂无周期</div>':'<div class="cycle-history">'+cycles.map(c=>'<button class="cycle-history-row" data-history-cycle="'+html(c.id)+'" aria-pressed="'+(c.id===cycle?.id)+'"><span><strong>'+html(title(c))+'</strong><small>'+html(c.started_at?dateText(c.started_at).slice(0,10):'')+(c.archived_at?' ~ '+html(dateText(c.archived_at).slice(0,10)):'')+'</small><small>期初 '+money(c.initial_capital)+(c.ending_capital!=null?' · 期末 '+money(c.ending_capital):'')+'</small></span><span class="library-status '+(c.status==='active'?'active-status':'inactive-status')+'">'+(c.status==='active'?'进行中':'已封存')+'</span><span aria-hidden="true">›</span></button>').join('')+'</div>')+'</section>';

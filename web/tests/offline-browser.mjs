@@ -29,6 +29,7 @@ let imageFixtureBytes=null;
 let reportRevision='report.pdf';
 let cleanupEnabled=false, cleanupJobs=[];
 let cleanupLockRequests=0;
+let archiveRequests=0;
 const forbiddenRequests=[];
 const stops = new Map();
 
@@ -100,6 +101,7 @@ try {
       cleanupJobs=[{trade_id:row.id,cycle_id:row.cycle_id,state:'locked',attempts:0,created_at:new Date().toISOString()}];
       return send({trade_id:row.id,state:'locked',final_delete_enabled:false});
     }
+    if(url.pathname.endsWith('/rpc/archive_trading_cycle')){archiveRequests++;return route.fulfill({status:409,json:{message:'Archive is forbidden in this read-only fixture'}});}
     if (url.pathname.endsWith('/accounts')) return send([account]);
     if (url.pathname.endsWith('/trading_cycles')) return send([cycle]);
     if (url.pathname.endsWith('/strategies')) return send(strategies);
@@ -323,6 +325,23 @@ try {
   await page.getByRole('button',{name:'首页',exact:true}).click();
   await page.locator('.capital-hero').waitFor();
   await page.locator('#pnl-chart').waitFor();
+  // Guard at dialog open and again at confirmation, even if the queue changed meanwhile.
+  const sealPendingKey='tradego2:offline:'+user.id+':trade:seal-fixture';
+  await page.evaluate(key=>localStorage.setItem(key,JSON.stringify({id:'seal-fixture',queuedAt:'2026-12-01T00:00:00Z',payload:{cycle_id:'test-cycle'}})),sealPendingKey);
+  await page.locator('#archive').click();
+  await page.getByText('本机还有待同步交易，请先处理全部待同步记录，再封存周期。',{exact:true}).waitFor();
+  assert.equal(await page.locator('#editor').evaluate(d=>d.open),false);
+  assert.equal(archiveRequests,0);
+  await page.evaluate(key=>localStorage.removeItem(key),sealPendingKey);
+  await page.locator('#archive').click();
+  await page.getByLabel('我已确认其他设备没有待同步交易').check();
+  await page.evaluate(key=>localStorage.setItem(key,JSON.stringify({id:'seal-fixture',queuedAt:'2026-12-01T00:00:00Z',payload:{cycle_id:'test-cycle'}})),sealPendingKey);
+  await page.getByRole('button',{name:'确认封存',exact:true}).click();
+  await page.locator('#editor').getByText('本机还有待同步交易，请先处理全部待同步记录，再封存周期。',{exact:true}).waitFor();
+  assert.equal(archiveRequests,0);
+  await page.evaluate(key=>localStorage.removeItem(key),sealPendingKey);
+  await page.getByRole('button',{name:'关闭',exact:true}).click();
+  console.log('PASS: cycle seal blocks local pending entries before opening and before submit');
   await page.locator('[data-dash-range="week"]').click();
   assert.equal(await page.locator('[data-dash-range="week"]').getAttribute('aria-pressed'),'true');
   await page.locator('#dashboard-day').selectOption('2026-12-01');
