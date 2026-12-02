@@ -26,6 +26,8 @@ const reportObjects = new Map();
 const reportWrites = [];
 let reportRevision='report.pdf';
 let cleanupEnabled=false, cleanupJobs=[];
+let cleanupLockRequests=0;
+const forbiddenRequests=[];
 const stops = new Map();
 
 const hiddenAssets=[];
@@ -43,6 +45,11 @@ try {
     const request = route.request();
     const url = new URL(request.url());
     const send = json => route.fulfill({json});
+    // Record forbidden requests independently of route assertions; never silently mock a mutation.
+    if((url.pathname.endsWith('/trades')&&request.method()==='DELETE')||/\/rpc\/(finalize_trade_cleanup|send_security_mail|claim_security_mail|process_security_mail)$/.test(url.pathname)||url.pathname.includes('/functions/v1/tradego-maintenance')){
+      forbiddenRequests.push(request.method()+' '+url.pathname);
+      return route.fulfill({status:403,json:{message:'Forbidden fixture operation'}});
+    }
     if (url.pathname.endsWith('/token')) {
       return send({access_token:token,refresh_token:'fixture-refresh',token_type:'bearer',expires_in:3600,expires_at:expiresAt,user});
     }
@@ -73,6 +80,7 @@ try {
       const args=request.postDataJSON();return send({trade_id:args.p_trade_id,version:args.p_expected_version,linked_count:2,object_count:2,orphan_count:0,missing_count:0,blocked_count:0,execute_enabled:false});
     }
     if(url.pathname.endsWith('/rpc/lock_my_trade_cleanup')){
+      cleanupLockRequests++;
       assert.equal(cleanupEnabled,true,'disabled UI must not start a task');
       const args=request.postDataJSON();assert.equal(args.p_confirm,'PERMANENT_DELETE');
       const row=cloud.get(args.p_trade_id);assert(row?.deleted_at);assert.equal(row.version,args.p_expected_version);
@@ -411,6 +419,8 @@ try {
   await page.getByRole('button',{name:'更多',exact:true}).click();
   await page.getByRole('button',{name:'设置',exact:true}).click();
   assert.equal(await page.locator('.settings-section').count(),6);
+  const fixedSettings=await page.locator('.settings-grid').innerText();
+  for(const label of ['深色 · 固定','简体中文 · 固定','USD · 固定','XAUUSD / BTCUSD / ETHUSD','MT5 UTC+2 · 固定','不限笔数 · 手动封存','仅保留 PDF']) assert.ok(fixedSettings.includes(label),'fixed product setting missing: '+label);
   await page.screenshot({path:'ui-screenshots/mobile-settings.png',fullPage:true});
   await page.locator('#settings-sessions').click();
   await page.getByRole('heading',{name:'Android browser · 当前会话'}).waitFor();
@@ -453,6 +463,9 @@ try {
   await page.getByRole('button',{name:'永久删除检查',exact:true}).click();
   await page.getByText('当前仅开放只读检查，永久删除尚未开放。没有启动清理任务，也没有删除任何数据。',{exact:true}).waitFor();
   assert.equal(await page.locator('#editor button[type=submit]').count(),0);
+  assert.equal(cleanupLockRequests,0,'HOLD preview must not start cleanup');
+  assert.equal(cleanupJobs.length,0);
+  assert.deepEqual(forbiddenRequests,[]);
   await page.getByRole('button',{name:'关闭',exact:true}).click();
   await page.locator('#recycle-symbol').selectOption('BTCUSD');
   assert.equal(await page.locator('.recycle-item').count(),0);
@@ -489,6 +502,9 @@ try {
       assert.equal(await target.getAttribute('aria-current'),'page');
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'page '+dest+' overflow at '+width);
       if(dest==='settings')assert.equal(await page.locator('.settings-section').count(),6);
+      // Only actionable controls; descriptive text about disabled features is allowed.
+      const controls=await page.locator('main').getByRole('button').allTextContents();
+      for(const label of controls)assert.ok(!/草稿箱|批量导入|导入交易|自动备份|手动备份|恢复备份|交易时段|亚洲盘|欧洲盘|美国盘|导出\s*(Excel|CSV|JSON)|注销账户|双重验证/i.test(label),'retired control on '+dest+': '+label);
       if(dest==='library'){
         await page.locator('[data-library-mode="tags"]').click();
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'tags overflow at '+width);
@@ -623,6 +639,9 @@ try {
   assert.equal(reportWrites.length,3,'all-cycle long report must not overwrite private cycle report');
   execFileSync('python3',['tests/check-pdf-render.py',longReport.path],{stdio:'inherit'});
   console.log('PASS: PDF-only reports, unique trade totals, all/date/cycle scopes and mocked PDF overwrite/readback; long report pagination');
+  assert.equal(cleanupLockRequests,0,'no cleanup requests while HOLD');
+  assert.deepEqual(forbiddenRequests,[],'no direct hard delete, mail dispatch or maintenance invocation');
+  console.log('PASS: fixed product settings, retired controls absent across all nine routes, HOLD network restrictions');
   // Explicitly enable only this browser fixture, never the hosted database.
   cleanupEnabled=true;
   await page.getByRole('button',{name:'更多',exact:true}).click();
@@ -639,6 +658,8 @@ try {
   await page.getByRole('button',{name:'确认永久删除',exact:true}).click();
   await page.getByText('删除任务已受理，尚未完成。请刷新删除任务查看结果。',{exact:true}).waitFor();
   assert.equal(cleanupJobs.length,1);
+  assert.equal(cleanupLockRequests,1,'only one explicitly confirmed fixture task');
+  assert.deepEqual(forbiddenRequests,[],'client never invokes finalizer or mail worker');
   assert.equal(await page.locator('[data-recycle-check]').isDisabled(),true);
   assert.equal(await page.locator('[data-delete-preview]').count(),0);
   await page.screenshot({path:'ui-screenshots/mobile-cleanup-task.png',fullPage:true});
