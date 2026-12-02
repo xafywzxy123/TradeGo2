@@ -44,3 +44,14 @@ test('opt-out before send and ambiguous ack',async()=>{
  const result=await runSecurityMailPass(missing,async()=>{sent++;});
  assert.equal(sent,1);assert.equal(result.accepted,0);assert.equal(result.uncertain,1);
 });
+
+test('Edge gateway credentials alone are insufficient; both service key and scheduler token required',async()=>{
+ const serviceKey='s'.repeat(48);let calls=0;
+ const handler=createMaintenanceHandler({token,serviceKeys:[serviceKey],enabled:true,cleanup:true,makeAdmin:()=>{calls++;return {rpc:async()=>({data:[]})};}});
+ const req=(t,k)=>new Request('http://localhost/maintenance',{method:'POST',headers:{'x-tradego-scheduler-token':t,apikey:k}});
+ assert.equal((await handler(req(token,'public-key'))).status,401);
+ assert.equal((await handler(req('wrong',serviceKey))).status,401);
+ assert.equal((await handler(req(token,serviceKey))).status,200);
+ assert.equal(calls,1);
+ assert.equal((await createMaintenanceHandler({token,serviceKeys:[],enabled:true,makeAdmin:()=>{throw Error('must not run');}})(req(token,serviceKey))).status,401);
+});

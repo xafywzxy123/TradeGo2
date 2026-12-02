@@ -1,15 +1,23 @@
 // Candidate only. Do not deploy until isolated acceptance and hosted release gate.
 // npm dependency matches the frontend lockfile version.
 import {createClient} from 'npm:@supabase/supabase-js@2.120.0';
-import {createMaintenanceHandler} from '../../workers/maintenance-handler.mjs';
+import {createMaintenanceHandler} from '../_shared/maintenance-handler.mjs';
 const project='https://bdzujkqrlfaafpqapwbo.supabase.co';
 const flag=(name:string)=>Deno.env.get(name)==='true';
 const url=Deno.env.get('SUPABASE_URL')??'';
-const secret=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')??'';
+const legacy=Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')??'';
+let modern='';
+try{const key=JSON.parse(Deno.env.get('SUPABASE_SECRET_KEYS')??'{}').default;if(typeof key==='string'&&key.startsWith('sb_secret_'))modern=key;}catch{/* Fail closed or use legacy service key. */}
+const secret=modern||legacy;
+const serviceKeys=[...new Set([modern,legacy].filter(k=>k.length>=32))];
+// Explicit isolated flag can ONLY target known local stack addresses; never hosted.
+const isolated=flag('TRADEGO_ISOLATED_EDGE');
+const localUrl=['http://kong:8000','http://supabase_kong_tradego2-replay:8000','http://127.0.0.1:54321','http://localhost:54321'].includes(url);
+const targetAllowed=isolated?localUrl:url===project;
 const token=Deno.env.get('TRADEGO_SCHEDULER_TOKEN')??'';
 const sender=Deno.env.get('TRADEGO_MAIL_FROM')??'';
 const mailKey=Deno.env.get('TRADEGO_RESEND_API_KEY')??'';
-const mailReady=flag('TRADEGO_SECURITY_MAIL_ENABLED')&&Boolean(sender&&mailKey);
+const mailReady=!isolated&&flag('TRADEGO_SECURITY_MAIL_ENABLED')&&Boolean(sender&&mailKey);
 // Resend is an OPTIONAL deployment adapter, not selected or provisioned for the user.
 // No provider call occurs unless all required flags and credentials exist.
 const sendMail=mailReady?async({event,to,subject,text}:{event:string,to:string,subject:string,text:string})=>{
@@ -19,7 +27,7 @@ const sendMail=mailReady?async({event,to,subject,text}:{event:string,to:string,s
  if(!res.ok)throw Error('mail transport not accepted');
  const data=await res.json();if(typeof data.id!=='string'||!data.id)throw Error('mail transport unconfirmed');
 }:undefined;
-const enabled=flag('TRADEGO_MAINTENANCE_ENABLED')&&url===project&&Boolean(secret)&&token.length>=32;
-Deno.serve(createMaintenanceHandler({token,enabled,cleanup:flag('TRADEGO_CLEANUP_WORKER_ENABLED'),mail:flag('TRADEGO_SECURITY_MAIL_ENABLED'),
- makeAdmin:()=>createClient(project,secret,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}}),
+const enabled=flag('TRADEGO_MAINTENANCE_ENABLED')&&targetAllowed&&serviceKeys.length>0&&token.length>=32;
+Deno.serve(createMaintenanceHandler({token,serviceKeys,enabled,cleanup:flag('TRADEGO_CLEANUP_WORKER_ENABLED'),mail:flag('TRADEGO_SECURITY_MAIL_ENABLED'),
+ makeAdmin:()=>createClient(url,secret,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}}),
  sendMail}));
