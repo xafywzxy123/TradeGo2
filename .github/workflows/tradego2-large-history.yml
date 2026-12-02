@@ -1,0 +1,51 @@
+name: TradeGo 2.0 independent large-history browser stress (no deployment)
+on:
+  push:
+    branches: [feature/ui-44.9.1]
+    paths: ['web/tests/large-history-browser.mjs','web/src/chart-samples.js','.github/workflows/tradego2-large-history.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tradego2-large-history
+  cancel-in-progress: false
+jobs:
+  stress:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: node --test tests/financial-accuracy.test.mjs
+      - run: npm run build
+      - name: Prepare local browser
+        run: |
+          npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.57.0
+          npx playwright install --with-deps chromium
+          command -v pdftotext >/dev/null || (sudo apt-get update && sudo apt-get install -y poppler-utils)
+      - name: Large history UI and PDF stress
+        run: |
+          set -euo pipefail
+          node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4173 --strictPort &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for attempt in {1..10}; do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          node tests/large-history-browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tradego2-large-history-results
+          path: web/ui-screenshots/stress/
+          if-no-files-found: warn
+          retention-days: 7

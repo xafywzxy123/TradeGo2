@@ -3,6 +3,7 @@ import {calendarMonth,calendarYear,calendarTone} from './calendar-view.js';
 import {filterAnalytics,analysisSeries,behaviorStats} from './analytics-view.js';
 import {chronologyStats,chronologyReason,percentText,streakText} from './chronology.js';
 import { dashboardDays, dashboardWindow } from './dashboard.js';
+import {sparkSamples} from './chart-samples.js';
 import { stopTimeline, stopPayload } from './stop-history.js';
 import { disciplineFields, reviewTextFields, reviewPayload, reviewStatusLabel, reviewBreakdown } from './review.js';
 import { offlineStore, syncQueuedTrades, assertCycleSealReady } from './offline.js';
@@ -318,8 +319,9 @@ function render() {
   const live = trades.filter(t => t.cycle_id === cycle?.id && !t.deleted_at);
   const recycled = state.page === 'recycle';
   const flows = cash.filter(c => c.cycle_id === cycle?.id);
-  const points = curves(cycle?.initial_capital ?? account.initial_capital, live, flows);
-  const metric = tradeStatistics(live);
+  // Compute expensive projections only for the visible page; no change to the source rows.
+  const points = ['overview','funds'].includes(state.page)?curves(cycle?.initial_capital ?? account.initial_capital, live, flows):null;
+  const metric = state.page==='overview'?tradeStatistics(live):null;
   const dashRows=state.page==='overview'?dashboardWindow(dashboardDays(cycle?.initial_capital??account.initial_capital,live,flows),state.dashboardRange):[];
   const tabs = { overview: '首页', trades: '交易记录', analytics: '分析', calendar: '日历', library: '策略与标签', funds: '资金管理', reports: '数据中心', recycle: '回收站', settings: '设置' };
   const navIcons={overview:'⌂',trades:'▤',analytics:'▥',calendar:'▦',library:'◇',funds:'◎',reports:'▧',recycle:'⌫',settings:'⚙'};
@@ -330,12 +332,12 @@ function render() {
   const cleanupLocked=t=>cleanupJobs.some(j=>j.trade_id===t.id&&j.state!=='completed');
   const canRestore=t=>state.workspace.cleanupStatusKnown===true&&!cleanupLocked(t)&&cycles.some(c=>c.id===t.cycle_id&&c.status==='active');
   state.recycleSelected=state.recycleSelected.filter(id=>recycleRows.some(t=>t.id===id&&canRestore(t)));
-  const filtered=[...live].sort((a,b)=>compareTrades(b,a)).filter(t=>(!state.tradeFrom||(tradeDay(t)&&tradeDay(t)>=state.tradeFrom))&&(!state.tradeTo||(tradeDay(t)&&tradeDay(t)<=state.tradeTo))&&(!state.tradeSymbol||t.symbol_code===state.tradeSymbol)&&(!state.tradeDirection||t.direction===state.tradeDirection)&&(!state.tradeResult||resultName(t.final_net_pnl)===state.tradeResult)&&(!state.tradeSearch||[t.symbol_code,t.review_notes,t.entry_reason,t.exit_reason].some(v=>String(v??'').toLowerCase().includes(state.tradeSearch.toLowerCase()))));
-  const filteredStats=tradeStatistics(filtered);
-  const pageCount=Math.max(1,Math.ceil(filtered.length/state.tradePageSize));state.tradePage=Math.min(pageCount,state.tradePage);
+  const filtered=state.page==='trades'?[...live].sort((a,b)=>compareTrades(b,a)).filter(t=>(!state.tradeFrom||(tradeDay(t)&&tradeDay(t)>=state.tradeFrom))&&(!state.tradeTo||(tradeDay(t)&&tradeDay(t)<=state.tradeTo))&&(!state.tradeSymbol||t.symbol_code===state.tradeSymbol)&&(!state.tradeDirection||t.direction===state.tradeDirection)&&(!state.tradeResult||resultName(t.final_net_pnl)===state.tradeResult)&&(!state.tradeSearch||[t.symbol_code,t.review_notes,t.entry_reason,t.exit_reason].some(v=>String(v??'').toLowerCase().includes(state.tradeSearch.toLowerCase())))):[];
+  const filteredStats=state.page==='trades'?tradeStatistics(filtered):null;
+  const pageCount=Math.max(1,Math.ceil(filtered.length/state.tradePageSize));if(state.page==='trades')state.tradePage=Math.min(pageCount,state.tradePage);
   const pageTrades=filtered.slice((state.tradePage-1)*state.tradePageSize,state.tradePage*state.tradePageSize);
   const selectedTrade=pageTrades.find(t=>t.id===state.tradeSelected)??pageTrades[0];
-  const analysisTrades=filterAnalytics(trades,{cycle:cycle?.id,scope:state.analysisScope,from:state.analysisFrom,to:state.analysisTo,symbol:state.analyticsSymbol,direction:state.analysisDirection,strategies:state.analysisStrategies});
+  const analysisTrades=state.page==='analytics'?filterAnalytics(trades,{cycle:cycle?.id,scope:state.analysisScope,from:state.analysisFrom,to:state.analysisTo,symbol:state.analyticsSymbol,direction:state.analysisDirection,strategies:state.analysisStrategies}):[];
   const equityCycles=state.analysisScope==='cycle'?(cycle?[cycle]:[]):cycles;
   const equityCycle=equityCycles.find(c=>c.id===state.analysisEquityCycle)??equityCycles[0];
   const equityRows=state.page==='analytics'&&equityCycle?dashboardDays(equityCycle.initial_capital,trades.filter(t=>t.cycle_id===equityCycle.id&&!t.deleted_at),cash.filter(c=>c.cycle_id===equityCycle.id)).filter(r=>state.analysisScope!=='date'||((!state.analysisFrom||r.day>=state.analysisFrom)&&(!state.analysisTo||r.day<=state.analysisTo))):[];
@@ -653,8 +655,8 @@ function renderDashboard(cycle,account,live,flows,points,metric,rows){
  <section class="card key-stats"><div class="section-head"><h2>关键统计</h2></div><ul class="catalog"><li><span>平均每笔盈亏</span><strong class="${pnlTone(metric.expectancy)}">${optionalMoney(metric.expectancy)}</strong></li><li><span>平均盈利交易</span><strong class="positive">${optionalMoney(metric.averageWin)}</strong></li><li><span>平均亏损交易</span><strong class="negative">${metric.averageLoss==null?'—':money(-metric.averageLoss)}</strong></li><li><span>平均 R</span><strong>${metric.meanR?.toFixed(2)??'—'}</strong></li><li><span>盈亏比</span><strong>${metric.payoffRatio==null?'—':metric.payoffRatio.toFixed(2)+':1'}</strong></li><li><span>有效 R 样本</span><strong>${chronological.rCount} / ${live.length}</strong></li><li><span>最大回撤比例（候选口径）</span><strong>${percentText(chronological.maxDrawdownRate)}</strong></li></ul><p class="muted chart-note">${chronological.percentReason?html(chronologyReason(chronological.percentReason))+'，不计算比例。':'初始资金＋累计净盈亏，不含资金流水；按逐笔历史峰值计算。'}</p></section></div>`;
 }
 function sparkline(values){
- const min=Math.min(...values),max=Math.max(...values),span=max-min||1;
- const points=values.map((v,i)=>[4+112*i/(values.length-1),44-38*(v-min)/span].join(',')).join(' ');
+ const {samples,min,max}=sparkSamples(values),span=max-min||1;
+ const points=samples.map(({value,index})=>[4+112*index/Math.max(1,values.length-1),44-38*(value-min)/span].join(',')).join(' ');
  return `<svg viewBox="0 0 120 48" role="img" aria-label="实际资金走势"><polyline points="${points}" fill="none" stroke="${values.at(-1)>=values[0]?'#22c55e':'#ef4444'}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
 function drawDashboardChart(canvas,rows,key,color,chosen){

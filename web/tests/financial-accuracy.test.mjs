@@ -325,3 +325,16 @@ test('extreme gross exposure rejected even when offsetting trades have zero net'
  const ws={account:{initial_capital:'0.00'},cycles:[],trades:[{final_net_pnl:'30000000000000.00'},{final_net_pnl:'-30000000000000.00'}],cash:[]};
  assert.throws(()=>assertFinancialWorkspace(ws),FinancialDataError);
 });
+
+import {sparkSamples} from '../src/chart-samples.js';
+test('large decorative sparkline keeps real endpoints, bucket peaks and chronology without changing source',()=>{
+ const values=Array.from({length:10000},(_,i)=>i%17-8);
+ values[2222]=10000;values[2223]=-9000;
+ const copy=values.slice(),{samples,min,max}=sparkSamples(values);
+ assert.equal(min,-9000);assert.equal(max,10000);
+ assert.equal(samples[0].index,0);assert.equal(samples.at(-1).index,9999);
+ assert.ok(samples.length<=258);assert.ok(samples.some(p=>p.index===2222));assert.ok(samples.some(p=>p.index===2223));
+ assert.ok(samples.every((p,i)=>p.value===values[p.index]&&(!i||p.index>samples[i-1].index)));
+ assert.deepEqual(values,copy);
+ assert.deepEqual(sparkSamples([2,1,3]).samples,[{index:0,value:2},{index:1,value:1},{index:2,value:3}]);
+});
