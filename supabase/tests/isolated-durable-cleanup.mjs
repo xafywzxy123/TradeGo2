@@ -1,4 +1,4 @@
-// Local-only worker acceptance. No actual user file deletion, no final row DELETE.
+// Local-only worker acceptance. Finalization operates only on disposable test data.
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 export async function verifyDurableCleanup({a,admin,other,anon,fixture,account,payload,ok,make,key,login,clients}){
@@ -8,6 +8,16 @@ export async function verifyDurableCleanup({a,admin,other,anon,fixture,account,p
  const cycleId=cycle.id??cycle[0].id;
  const tradeId=randomUUID(),unrelatedId=randomUUID(),data={...payload,cycle_id:cycleId};
  for(const id of [tradeId,unrelatedId])ok(await a.rpc('save_trade_with_strategies',{p_trade_id:id,p_expected_version:null,p_payload:data,p_strategy_ids:[]}),'fixture create');
+ const strategy=ok(await a.from('strategies').insert({name:'Cleanup fixture strategy'}).select('id').single(),'strategy');
+ const tags=ok(await a.from('mistake_tags').select('id').eq('is_active',true).limit(1),'tag');assert(tags.length);
+ const before=ok(await a.from('trades').select('version').eq('id',tradeId).single(),'trade version');
+ ok(await a.rpc('save_trade_with_strategies',{p_trade_id:tradeId,p_expected_version:before.version,p_payload:{},p_strategy_ids:[strategy.id]}),'associate strategy');
+ ok(await a.from('trade_mistake_tags').insert({trade_id:tradeId,tag_id:tags[0].id}),'associate tag');
+ ok(await a.from('trade_stop_history').insert({trade_id:tradeId,moved_at:'2026-12-01T01:00:00Z',stop_price:2500}),'stop history');
+ const reportPath=fixture.id+'/'+cycleId+'/report.pdf';
+ const reportBytes=Buffer.from('%PDF-1.4\n% disposable fixture\n%%EOF');
+ const reports=a.storage.from('trade-reports'),workerReports=admin.storage.from('trade-reports');
+ ok(await reports.upload(reportPath,reportBytes,{contentType:'application/pdf',upsert:true}),'old cycle report');
  const path=()=>fixture.id+'/'+tradeId+'/entry/'+randomUUID()+'.png';
  const linked=path(),orphan=path(),late=path(),unrelated=fixture.id+'/'+unrelatedId+'/entry/'+randomUUID()+'.png';
  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+cX2sAAAAASUVORK5CYII=','base64');
@@ -30,6 +40,14 @@ export async function verifyDurableCleanup({a,admin,other,anon,fixture,account,p
  assert((await second.from('trade_images').insert({trade_id:unrelatedId,storage_path:orphan,file_name:'wrong.png'})).error,'cross-trade path accepted');
  assert((await second.from('trade_images').delete().eq('storage_path',linked)).error,'linked metadata deletion accepted');
  assert((await a.rpc('claim_trade_cleanup',{p_trade_id:tradeId})).error,'client worker claim');
+ assert((await a.rpc('finalize_trade_cleanup',{p_trade_id:tradeId})).error,'client finalization');
+ assert((await anon.rpc('finalize_trade_cleanup',{p_trade_id:tradeId})).error,'anonymous finalization');
+ assert((await admin.rpc('finalize_trade_cleanup',{p_trade_id:tradeId})).error,'premature finalization');
+ assert((await reports.download(reportPath)).error,'stale report readable');
+ assert((await reports.upload(reportPath,reportBytes,{contentType:'application/pdf',upsert:true})).error,'stale report overwritten');
+ assert((await second.storage.from('trade-images').copy(unrelated,late)).error,'copy to locked trade');
+ assert((await second.storage.from('trade-images').move(unrelated,late)).error,'move to locked trade');
+ assert((await second.storage.from('trade-images').createSignedUploadUrl(late)).error,'signed upload creation to locked trade');
  const claims=await Promise.all([admin.rpc('claim_trade_cleanup',{p_trade_id:tradeId}),admin.rpc('claim_trade_cleanup',{p_trade_id:tradeId})]);
  const plans=claims.map(r=>ok(r,'parallel claim')).filter(Boolean);
  assert.equal(plans.length,1,'multiple worker leases');
@@ -49,6 +67,27 @@ export async function verifyDurableCleanup({a,admin,other,anon,fixture,account,p
  assert((await a.from('trades').delete().eq('id',tradeId)).error,'final delete allowed');
  assert((await a.from('trades').update({deleted_at:null}).eq('id',tradeId)).error,'restore after image loss');
  assert((await a.rpc('archive_trading_cycle',{p_cycle_id:cycleId})).error,'archive after cleanup without finalization');
+ assert((await admin.rpc('finalize_trade_cleanup',{p_trade_id:tradeId})).error,'report still exists');
+ for(const table of ['trade_images','trade_strategies','trade_mistake_tags','trade_stop_history']){
+   assert.equal(ok(await admin.from(table).select('trade_id').eq('trade_id',tradeId),'association before finalize').length,1,table+' prematurely removed');
+ }
+ ok(await workerReports.remove([reportPath]),'invalidate old cycle report');
+ assert((await workerReports.download(reportPath)).error,'old report object remained');
+ const final=await Promise.all([admin.rpc('finalize_trade_cleanup',{p_trade_id:tradeId}),admin.rpc('finalize_trade_cleanup',{p_trade_id:tradeId})]);
+ for(const result of final)assert.equal(ok(result,'concurrent finalize'),'completed');
+ assert.equal(ok(await admin.from('trades').select('id').eq('id',tradeId),'deleted trade readback').length,0);
+ for(const table of ['trade_images','trade_strategies','trade_mistake_tags','trade_stop_history']){
+   assert.equal(ok(await admin.from(table).select('trade_id').eq('trade_id',tradeId),'cascade readback').length,0,table+' remained');
+ }
+ assert.equal(ok(await a.from('strategies').select('id').eq('id',strategy.id).single(),'strategy preserved').id,strategy.id);
+ assert.equal(ok(await a.from('mistake_tags').select('id').eq('id',tags[0].id).single(),'tag preserved').id,tags[0].id);
+ assert((await a.rpc('save_trade_with_strategies',{p_trade_id:tradeId,p_expected_version:null,p_payload:data,p_strategy_ids:[]})).error,'offline resurrection accepted');
+ assert((await bucket.upload(late,png,{contentType:'image/png'})).error,'late upload after completion');
+ assert((await reports.upload(reportPath,reportBytes,{contentType:'application/pdf',upsert:true})).error,'old client regenerated stale report');
+ assert.equal(ok(await admin.rpc('claim_trade_cleanup',{p_trade_id:tradeId}),'completed no claim'),null);
+ assert.equal(ok(await a.from('trades').select('id').eq('id',unrelatedId).single(),'other trade preserved').id,unrelatedId);
  ok(await worker.remove([unrelated]),'cleanup unrelated fixture');
+ ok(await a.rpc('archive_trading_cycle',{p_cycle_id:cycleId}),'archive after finalized cleanup');
+ console.log('PASS: concurrent final transaction, four dependent cascades, offline replay denial, report quarantine, unrelated data and archive');
  console.log('PASS: concurrent durable cleanup lock, restore/archive/upload/metadata protection, single lease, partial failure retry, stale lease rejection and verified screenshot cleanup');
 }
