@@ -36,9 +36,24 @@ DO $acl$ BEGIN
  OR EXISTS(SELECT 1 FROM unnest(ARRAY['anon','authenticated','service_role']) AS r(role_name) WHERE has_schema_privilege(r.role_name,'tradego_hold_ci','USAGE') OR has_table_privilege(r.role_name,'tradego_hold_ci.snapshot','SELECT,INSERT,UPDATE,DELETE'))
  THEN RAISE EXCEPTION 'HOLD snapshot role ACL failure'; END IF;
 END $acl$;
+-- PostgreSQL 16+ CREATEROLE does not imply SET on newly created roles.
+-- Grant the disposable CI session explicit switch-only membership; never grant postgres to reader.
+GRANT tradego_hold_ci_reader TO postgres WITH SET TRUE;
+GRANT tradego_hold_ci_reader TO postgres WITH INHERIT FALSE;
+DO $membership$ BEGIN
+ IF NOT pg_has_role('postgres','tradego_hold_ci_reader','SET')
+ OR EXISTS(SELECT 1 FROM pg_auth_members WHERE roleid=(SELECT oid FROM pg_roles WHERE rolname='tradego_hold_ci_reader') AND member<>(SELECT oid FROM pg_roles WHERE rolname='postgres'))
+ OR EXISTS(SELECT 1 FROM pg_auth_members WHERE member=(SELECT oid FROM pg_roles WHERE rolname='tradego_hold_ci_reader'))
+ THEN RAISE EXCEPTION 'Invalid CI-only role membership'; END IF;
+END $membership$;
 SET LOCAL ROLE tradego_hold_ci_reader;
 DO $test$ BEGIN
+ IF current_user <> 'tradego_hold_ci_reader' THEN RAISE EXCEPTION 'Incorrect active test role'; END IF;
  IF (SELECT count(*) FROM tradego_hold_ci.snapshot WHERE hold_safe AND status='RECENT_SUCCESS')<>3 THEN RAISE EXCEPTION 'Reader cannot access exact aggregate rows'; END IF;
+ BEGIN
+  INSERT INTO tradego_hold_ci.snapshot VALUES ('health','STALE',now(),NULL,false);
+  RAISE EXCEPTION 'Reader could insert snapshot';
+ EXCEPTION WHEN insufficient_privilege THEN NULL; END;
  BEGIN
   UPDATE tradego_hold_ci.snapshot SET hold_safe=false;
   RAISE EXCEPTION 'Reader could update snapshot';
@@ -86,4 +101,9 @@ DO $deny$ BEGIN
 END $deny$;
 RESET ROLE;
 ROLLBACK;
+DO $rollback$ BEGIN
+ IF EXISTS(SELECT 1 FROM pg_roles WHERE rolname='tradego_hold_ci_reader') OR to_regnamespace('tradego_hold_ci') IS NOT NULL THEN
+  RAISE EXCEPTION 'CI test objects survived rollback';
+ END IF;
+END $rollback$;
 SELECT 'PASS: dedicated no-login HOLD reader, aggregate-only SELECT, raw data/write denied, no inherited roles, rollback' AS result;

@@ -8,7 +8,7 @@ export function evaluateHoldSnapshot(rows, now=Date.now()) {
  if(!Number.isFinite(now)||!Array.isArray(rows)||rows.length!==3) return fail('INVALID_SNAPSHOT');
  const seen=new Set();
  for(const row of rows){
-  if(!row||!Object.hasOwn(maxAge,row.job)||seen.has(row.job)) return fail('INVALID_SNAPSHOT');
+  if(!row||typeof row!=='object'||Array.isArray(row)||typeof row.job!=='string'||!Object.hasOwn(maxAge,row.job)||seen.has(row.job)) return fail('INVALID_SNAPSHOT');
   seen.add(row.job);
   const checked=parseTime(row.checked_at);
   if(!Number.isFinite(checked)||checked>now+60000||now-checked>20*60000) return fail('SNAPSHOT_STALE',row.job);

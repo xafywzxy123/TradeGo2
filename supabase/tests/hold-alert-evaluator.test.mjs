@@ -24,3 +24,9 @@ test('health/watchdog 35m, retention 26h, future success',()=>{
  }
  const rows=snapshot();rows[2].last_success=at(25*3600000);assert.equal(evaluateHoldSnapshot(rows,now).ok,true);
 });
+
+test('coercible non-string job IDs fail closed',()=>{
+ for(const job of [['health'],{toString:()=> 'health'},1,null]){
+  const rows=snapshot();rows[0].job=job;assert.equal(evaluateHoldSnapshot(rows,now).code,'INVALID_SNAPSHOT');
+ }
+});
