@@ -96,6 +96,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/retired-sessions-regression.sql
           test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select count(*) from auth.users")" = 0
           echo "PASS: isolated full Supabase migration replay and SQL regression"
+          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/session-inspection-phase-a-regression.sql
           psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/tests/account-session-candidate.sql
           psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/tests/account-lifecycle-candidate.sql
           psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/tests/durable-cleanup-candidate.sql
