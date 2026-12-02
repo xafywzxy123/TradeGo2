@@ -56,6 +56,24 @@ try{
  ok(await b.auth.signOut({scope:'local'}),'device B local logout');
  assert.equal((await read(a)).review_notes,'device B','device A affected by local logout');
  console.log('PASS: isolated real Auth/PostgREST independent sessions, cloud read/edit, stale conflict, account isolation and local logout');
+ if(process.env.TRADEGO_SESSION_CANDIDATE==='1'){
+   await login(b,fixtures[0]);
+   const sessions=ok(await a.rpc('list_my_login_sessions'),'own sessions');
+   assert.ok(sessions.length>=2);
+   assert.equal(sessions.filter(row=>row.is_current).length,1);
+   assert.deepEqual(Object.keys(sessions[0]).sort(),['created_at','device_label','is_current','last_refreshed_at'].sort());
+   const outsider=ok(await other.rpc('list_my_login_sessions'),'other account own sessions');
+   assert.equal(outsider.filter(row=>row.is_current).length,1);
+   const anon=make(key);
+   assert((await anon.rpc('list_my_login_sessions')).error,'anonymous session list allowed');
+   assert((await a.from('sessions').select('*')).error,'raw auth sessions exposed');
+   ok(await a.auth.signOut({scope:'others'}),'revoke other sessions');
+   assert.equal((await read(a)).review_notes,'device B');
+   assert((await b.rpc('list_my_login_sessions')).error,'revoked session can still list sessions');
+   assert((await b.auth.refreshSession()).error,'revoked session refresh succeeded');
+   assert.equal((await ok(await other.rpc('list_my_login_sessions'),'other account after revoke')).filter(r=>r.is_current).length,1);
+   console.log('PASS: candidate real own session listing, anonymous/raw table denial, other-session revocation, refresh denial, independent account');
+ }
 }finally{
  for(const c of clients)await c.auth.signOut({scope:'local'});
  // All data is disposable. Stack teardown removes even FK-protected archived rows.

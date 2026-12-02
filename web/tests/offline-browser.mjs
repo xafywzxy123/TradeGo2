@@ -43,9 +43,17 @@ try {
     if (url.pathname.endsWith('/token')) {
       return send({access_token:token,refresh_token:'fixture-refresh',token_type:'bearer',expires_in:3600,expires_at:expiresAt,user});
     }
-    if (url.pathname.endsWith('/auth/v1/user')) return send(user);
+    if (url.pathname.endsWith('/auth/v1/user')){
+      if(request.method()==='PUT'){
+        assert.equal(request.postDataJSON().email,'new-test@example.invalid');
+        assert.equal(url.searchParams.get('redirect_to'),'http://127.0.0.1:4173/?tg_callback=email_change');
+        return send({...user,new_email:'new-test@example.invalid'});
+      }
+      return send(user);
+    }
+    if(url.pathname.endsWith('/rpc/list_my_login_sessions'))return send([{device_label:'Android browser',created_at:'2026-12-01T01:00:00Z',last_refreshed_at:'2026-12-01T02:00:00Z',is_current:true}]);
     if (url.pathname.endsWith('/logout')) {
-      assert.equal(url.searchParams.get('scope'),'local');
+      assert.ok(['local','others'].includes(url.searchParams.get('scope')));
       return route.fulfill({status:204,body:''});
     }
     if (url.pathname.endsWith('/accounts')) return send([account]);
@@ -381,6 +389,22 @@ try {
   await page.getByRole('button',{name:'设置',exact:true}).click();
   assert.equal(await page.locator('.settings-section').count(),6);
   await page.screenshot({path:'ui-screenshots/mobile-settings.png',fullPage:true});
+  await page.locator('#settings-sessions').click();
+  await page.getByRole('heading',{name:'Android browser · 当前会话'}).waitFor();
+  await page.getByRole('button',{name:'关闭',exact:true}).click();
+  await page.locator('#settings-email').click();
+  await page.getByLabel('新邮箱',{exact:true}).fill('new-test@example.invalid');
+  await page.getByLabel('确认新邮箱').fill('wrong@example.invalid');
+  await page.getByRole('button',{name:'发送验证邮件',exact:true}).click();
+  await page.getByText('两次输入的邮箱不一致。').waitFor();
+  await page.getByLabel('确认新邮箱').fill('new-test@example.invalid');
+  await page.getByRole('button',{name:'发送验证邮件',exact:true}).click();
+  await page.getByText('邮箱变更申请已提交，请按邮件提示完成验证。',{exact:true}).waitFor();
+  await page.locator('#settings-other-sessions').click();
+  await page.getByRole('button',{name:'确认退出其他设备',exact:true}).click();
+  await page.getByText('其他会话退出请求成功；现有访问令牌可能在到期前仍有效。',{exact:true}).waitFor();
+  assert.ok(await page.evaluate(()=>Boolean(localStorage.getItem('sb-bdzujkqrlfaafpqapwbo-auth-token'))));
+  console.log('PASS: account session list, email request validation and other-session logout UI');
   await page.locator('#settings-clear-cache').click();
   await page.getByRole('button',{name:'确认清理',exact:true}).click();
   await page.getByText('已清理本设备的已同步快照。联网刷新可重新下载。',{exact:true}).waitFor();

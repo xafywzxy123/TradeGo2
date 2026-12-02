@@ -1,0 +1,101 @@
+name: TradeGo 2.0 isolated account security candidate
+on:
+  push:
+    branches: [feature/ui-44.9.1]
+    paths: ['supabase/**', '.github/workflows/tradego2-account-security.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tradego2-account-security
+  cancel-in-progress: true
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.5.0
+      - name: Start isolated local Supabase
+        run: |
+          set -euo pipefail
+          supabase --version
+          mkdir -p "$RUNNER_TEMP/tradego2-replay"
+          cd "$RUNNER_TEMP/tradego2-replay"
+          supabase init
+          # CLI 3.4+ defaults to JSONC. Convert using the supported CLI command.
+          if test -f supabase/config.jsonc && ! test -f supabase/config.toml; then
+            supabase config convert --help
+            supabase config convert --to toml
+          fi
+          test -f supabase/config.toml
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p = Path('supabase/config.toml')
+          s = p.read_text()
+          s, n = re.subn(r'(?m)^major_version\s*=\s*\d+', 'major_version = 17', s, count=1)
+          assert n == 1, 'Missing DB major version'
+          p.write_text(s)
+          PY
+          supabase config validate --help
+          supabase config validate
+          supabase start --help
+          supabase start
+      - name: Replay repository SQL and run regression gates
+        run: |
+          set -euo pipefail
+          command -v psql >/dev/null || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+          export PGHOST=127.0.0.1 PGPORT=54322 PGUSER=postgres PGPASSWORD=postgres PGDATABASE=postgres PGCONNECT_TIMEOUT=10
+          # Never link or connect to a hosted project; the runner uses local default credentials.
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select to_regclass('public.trades') is null")" = t
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num')::int between 170000 and 179999")" = t
+          for migration in supabase/migrations/*.sql; do
+            echo "Replay $migration"
+            # The captured baseline owns its explicit BEGIN/COMMIT.
+            # Applied Supabase migrations expect one transaction per file.
+            case "$migration" in
+              */20261201143500_tradego2_baseline.sql)
+                psql -X -v ON_ERROR_STOP=1 -f "$migration"
+                ;;
+              *)
+                psql -X -v ON_ERROR_STOP=1 --single-transaction -f "$migration"
+                ;;
+            esac
+          done
+          for test in release-security-gates trading-cycles cash-transactions mistake-tags review-settings trade-image-metadata storage-policies report-storage post-legacy-strategy-regression trade-review-fields trade-stop-history legacy-cleanup-data-gates; do
+            echo "Verify $test"
+            psql -X -v ON_ERROR_STOP=1 -f "supabase/tests/$test.sql"
+          done
+          # The session removal rehearsal passed before the formal migration; verify the post-migration schema instead.
+          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/retired-sessions-regression.sql
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select count(*) from auth.users")" = 0
+          echo "PASS: isolated full Supabase migration replay and SQL regression"
+          psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/tests/account-session-candidate.sql
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install locked API test dependencies
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Test actual isolated Auth, Storage and independent sessions
+        env:
+          TRADEGO_ISOLATED_REPLAY: '1'
+        run: |
+          set -euo pipefail
+          umask 077
+          status_file="$RUNNER_TEMP/tradego2-local-status.json"
+          trap 'rm -f "$status_file"' EXIT
+          (cd "$RUNNER_TEMP/tradego2-replay" && supabase status --output json) > "$status_file"
+          TRADEGO_SESSION_CANDIDATE=1 node supabase/tests/isolated-api-acceptance.mjs "$status_file"
+      - name: Stop isolated stack
+        if: always()
+        run: |
+          if test -d "$RUNNER_TEMP/tradego2-replay/supabase"; then
+            cd "$RUNNER_TEMP/tradego2-replay"
+            supabase stop --no-backup
+          fi

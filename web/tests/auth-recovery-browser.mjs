@@ -63,6 +63,13 @@ try{
   await r.getByRole('button',{name:'重新发送重置邮件'}).click();
   await r.getByRole('heading',{name:'发送重置邮件'}).waitFor();
   await c.close();
-  assert.equal(workspaceCalls,0,'recovery must not load workspace');
+  const d=await context(), s=await d.newPage();
+  await s.goto(base+'?tg_callback=email_change#error=access_denied&error_code=otp_expired');
+  await s.getByRole('heading',{name:'邮箱验证链接已返回'}).waitFor();
+  assert.equal(await s.getByLabel('新密码',{exact:true}).count(),0);
+  await s.getByRole('button',{name:'返回登录'}).click();
+  await s.getByRole('heading',{name:'登录'}).waitFor();
+  await d.close();
+  assert.equal(workspaceCalls,0,'recovery and email callback must not load workspace');
   console.log('PASS: reset request, recovery callback, matching passwords, successful update, expired link, no workspace access');
 }finally{await browser.close();}

@@ -5,12 +5,14 @@ import { normalizeQueuedTrade } from './offline.js';
 // Capture callback intent before the SDK consumes and clears URL fragments.
 const callbackUrl = new URL(location.href);
 const callbackFragment = new URLSearchParams(callbackUrl.hash.slice(1));
-export const recoveryLanding = callbackFragment.get('type') === 'recovery'
+export const emailChangeLanding = callbackUrl.searchParams.get('tg_callback') === 'email_change' || callbackFragment.get('type') === 'email_change';
+export const recoveryLanding = !emailChangeLanding && (callbackFragment.get('type') === 'recovery'
   || callbackUrl.searchParams.get('type') === 'recovery'
   || callbackFragment.has('error') || callbackFragment.has('error_code')
-  || callbackUrl.searchParams.has('error') || callbackUrl.searchParams.has('error_code');
+  || callbackUrl.searchParams.has('error') || callbackUrl.searchParams.has('error_code'));
 export const client = createClient(projectUrl, projectKey, { auth: { flowType:'implicit', detectSessionInUrl:true } });
 export const redirectTo = new URL(location.pathname, location.origin).href;
+export const emailChangeRedirectTo = new URL('?tg_callback=email_change',redirectTo).href;
 
 export function unwrap({ data, error }) {
   if (error) throw error;

@@ -9,7 +9,7 @@ import { bindPwaControls, pwaControls, checkAppUpdate } from './install.js';
 import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport, samePdfBytes, previewPdf, sharePdf } from './reports.js';
 import { calendarDays, groupTrades, shiftMonth, strategyBreakdown, strategyIdsOf, symbolBreakdown, tradeDay, tradeStatistics } from './analytics.js';
 import { imageStage, readImages, signImages, stages, uploadImage, validateImage } from './images.js';
-import { client, readStopHistory, writeStopHistory, deleteStopHistory, readTradeTags, readWorkspace, recoveryLanding, redirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade, writeTradeWithStrategies, writeQueuedTrade } from './data.js';
+import { client, readStopHistory, writeStopHistory, deleteStopHistory, readTradeTags, readWorkspace, recoveryLanding, redirectTo, emailChangeLanding, emailChangeRedirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade, writeTradeWithStrategies, writeQueuedTrade } from './data.js';
 import { cashDelta, curves, money, serverInput, serverTime, summarize } from './metrics.js';
 
 const root = document.querySelector('#app');
@@ -18,9 +18,9 @@ const symbols = ['XAUUSD', 'BTCUSD', 'ETHUSD'];
 const strategyActive = s => s.is_active !== false && !s.deleted_at;
 const strategyDirection = { long: '做多', short: '做空', both: '双向' };
 const cashTypes = { deposit: '存入', withdrawal: '取出', adjustment: '调整' };
-const state = { user: null, workspace: null, cycle: null, page: 'overview', authMode: recoveryLanding ? 'recoveryPending' : 'login', period: 'day', allAnalytics: false, analyticsSymbol: '', analyticsStrategy: '', month: null, day: null, more: false, tradeSymbol: '', tradeDirection: '', tradeResult: '', tradeSearch: '', dashboardRange:'all', dashboardDay:null, tradeSelected:null, tradePage:1, tradePageSize:10, tradeFrom:'', tradeTo:'', analysisScope:'cycle', analysisFrom:'', analysisTo:'', analysisDirection:'', analysisStrategies:[], analysisGroup:'', analysisEquityCycle:null, calendarMode:'month', libraryMode:'strategies', libraryStatus:'all', librarySearch:'', cashFilter:'', recycleScope:'all', recycleSymbol:'', recycleSearch:'', recycleSelected:[] };
+const state = { user: null, workspace: null, cycle: null, page: 'overview', authMode: emailChangeLanding ? 'emailChange' : recoveryLanding ? 'recoveryPending' : 'login', period: 'day', allAnalytics: false, analyticsSymbol: '', analyticsStrategy: '', month: null, day: null, more: false, tradeSymbol: '', tradeDirection: '', tradeResult: '', tradeSearch: '', dashboardRange:'all', dashboardDay:null, tradeSelected:null, tradePage:1, tradePageSize:10, tradeFrom:'', tradeTo:'', analysisScope:'cycle', analysisFrom:'', analysisTo:'', analysisDirection:'', analysisStrategies:[], analysisGroup:'', analysisEquityCycle:null, calendarMode:'month', libraryMode:'strategies', libraryStatus:'all', librarySearch:'', cashFilter:'', recycleScope:'all', recycleSymbol:'', recycleSearch:'', recycleSelected:[] };
 let recoveryUserId = null;
-const recovering = () => state.authMode.startsWith('recovery');
+const recovering = () => state.authMode.startsWith('recovery') || state.authMode==='emailChange';
 let loadVersion = 0;
 let chartObserver;
 let pendingSync;
@@ -58,6 +58,7 @@ function renderAuth() {
   const mode = state.authMode;
   const captions = { login: '登录', signup: '注册', reset: '发送重置邮件', recovery: '更新密码' };
   const recoveryMessages = {
+    emailChange: ['邮箱验证链接已返回','此页面不代表邮箱已经修改成功。请完成旧邮箱及新邮箱收到的验证要求，再返回登录并使用已确认的邮箱登录。'],
     recoveryPending: ['正在验证重置链接','正在验证邮箱链接，请勿关闭页面。'],
     recoveryError: ['重置链接无效','链接可能已过期、已使用或无法验证，请重新申请重置邮件。'],
     recoveryDone: ['密码已更新','请返回登录页面，使用新密码登录。'],
@@ -393,6 +394,37 @@ function render() {
       return storeFor(userId).clearSyncedSnapshot();
     },undefined,undefined,undefined,removed=>{render();notice(root.querySelector('main'),removed?'已清理本设备的已同步快照。联网刷新可重新下载。':'没有可清理的已同步快照。');},false);
   });
+  bind('#settings-email',()=>{
+    const owner=state.user.id;
+    openEditor('修改登录邮箱','<p>新邮箱必须完成验证。安全邮箱变更启用时，旧邮箱和新邮箱均需确认。原交易记录仍属于同一账户；申请成功不等于变更成功。</p><label>新邮箱<input name="new_email" type="email" autocomplete="email" maxlength="254" required></label><label>确认新邮箱<input name="confirm_email" type="email" autocomplete="off" maxlength="254" required></label>','发送验证邮件',async form=>{
+      if(state.user?.id!==owner||offlineMode||!navigator.onLine)throw new Error('请保持当前账户联网后重试。');
+      const email=String(form.get('new_email')??'').trim().toLowerCase();
+      if(email!==String(form.get('confirm_email')??'').trim().toLowerCase())throw new Error('两次输入的邮箱不一致。');
+      if(email===String(state.user.email??'').toLowerCase())throw new Error('新邮箱不能与当前邮箱相同。');
+      const result=unwrap(await client.auth.updateUser({email},{emailRedirectTo:emailChangeRedirectTo}));
+      if(result.user?.id!==owner)throw new Error('无法确认邮箱申请归属，请重新登录。');
+    },undefined,undefined,undefined,()=>notice(root.querySelector('main'),'邮箱变更申请已提交，请按邮件提示完成验证。'),false);
+  });
+  bind('#settings-other-sessions',()=>{
+    const owner=state.user.id;
+    openEditor('退出其他设备','<p>将撤销本账户其他登录会话的刷新令牌，保留当前会话。其他设备现有访问令牌可能在到期前仍可使用。不会删除云端数据或其他设备本地待同步记录；请先确保其他设备已同步。</p>','确认退出其他设备',async()=>{
+      if(state.user?.id!==owner||offlineMode||!navigator.onLine)throw new Error('请保持当前账户联网后重试。');
+      unwrap(await client.auth.signOut({scope:'others'}));
+    },undefined,undefined,undefined,()=>notice(root.querySelector('main'),'其他会话退出请求成功；现有访问令牌可能在到期前仍有效。'),false);
+  });
+  bind('#settings-sessions',async()=>{
+    const owner=state.user.id;
+    openEditor('登录会话','<p role="status">正在读取本账户会话…</p>',null,null);
+    // No raw Auth table or access/refresh tokens are exposed.
+    try{
+      const rows=unwrap(await client.rpc('list_my_login_sessions'));
+      if(state.user?.id!==owner||!dialog.open||dialog.querySelector('#dialog-title')?.textContent!=='登录会话')return;
+      const body='<p class="muted">按浏览器登录会话列出，并非物理设备清单。最近活动为服务器刷新记录；退出后旧访问令牌可能在有效期内继续使用。</p>'+ (rows.length?rows.map(row=>'<section class="editor-section"><h3>'+html(row.device_label||'未知浏览器')+(row.is_current?' · 当前会话':'')+'</h3><p>登录：'+dateText(row.created_at)+' · UTC+2</p><p>最近刷新：'+dateText(row.last_refreshed_at)+' · UTC+2</p></section>').join(''):'<p>未查询到会话。</p>');
+      openEditor('登录会话',body,null,null);
+    }catch(e){
+      if(state.user?.id===owner&&dialog.open&&dialog.querySelector('#dialog-title')?.textContent==='登录会话')openEditor('登录会话','<p>会话列表暂不可用，请联网重试。当前版本未安装安全接口时无法读取。</p>',null,null);
+    }
+  });
   bind('#settings-password',()=>{
     openEditor('重置密码',`<p>将向当前账户邮箱 ${html(state.user.email)} 发送密码重置链接。请在邮件中完成验证。</p>`,'发送重置邮件',async()=>{
       unwrap(await client.auth.resetPasswordForEmail(state.user.email,{redirectTo}));
@@ -649,11 +681,11 @@ function settingsRow(label,value,action=''){
 function renderSettings(account,entries){
  const link=(page,label)=>'<button data-page="'+page+'">'+label+' ›</button>';
  const sync=entries.length?'待同步 '+entries.length+' 笔':syncedAt?'最近同步 '+serverInput(syncedAt.toISOString()).replace('T',' ')+' · UTC+2':'尚未完成同步';
- return '<div class="settings-grid"><section class="card settings-section"><h2>账户设置</h2>'+settingsRow('登录邮箱',state.user.email??'—')+settingsRow('交易账户',account.name)+settingsRow('账户默认初始资金',money(account.initial_capital)+' · USD',link('funds','资金管理'))+'</section>'+
+ return '<div class="settings-grid"><section class="card settings-section"><h2>账户设置</h2>'+settingsRow('登录邮箱',state.user.email??'—','<button id="settings-email">修改邮箱</button>')+settingsRow('交易账户',account.name)+settingsRow('账户默认初始资金',money(account.initial_capital)+' · USD',link('funds','资金管理'))+'</section>'+
  '<section class="card settings-section"><h2>显示设置</h2>'+settingsRow('主题','深色 · 固定')+settingsRow('语言','简体中文 · 固定')+settingsRow('结算货币','USD · 固定')+'</section>'+
  '<section class="card settings-section"><h2>交易设置</h2>'+settingsRow('交易品种','XAUUSD / BTCUSD / ETHUSD')+settingsRow('交易时间','MT5 UTC+2 · 固定')+settingsRow('交易周期','不限笔数 · 手动封存',link('funds','管理周期'))+'</section>'+
  '<section class="card settings-section"><h2>数据管理</h2>'+settingsRow('云端同步',sync,'<button id="settings-refresh">刷新同步</button>')+settingsRow('本地已同步快照','手动清理；不删除待同步交易或应用文件','<button id="settings-clear-cache" '+(entries.length?'disabled':'')+'>清理缓存</button>')+settingsRow('交易回收站','已删除交易可在未封存周期恢复',link('recycle','查看'))+settingsRow('PDF 交易报告','仅保留 PDF',link('reports','数据中心'))+'</section>'+
- '<section class="card settings-section"><h2>安全设置</h2>'+settingsRow('密码管理','通过验证邮件重置','<button id="settings-password">重置密码</button>')+settingsRow('当前设备','退出仅结束本设备会话，不影响其他设备','<button id="settings-signout">退出登录</button>')+'</section>'+
+ '<section class="card settings-section"><h2>安全设置</h2>'+settingsRow('密码管理','通过验证邮件重置','<button id="settings-password">重置密码</button>')+settingsRow('登录会话','仅显示本账户的登录会话','<button id="settings-sessions">查看会话</button>')+settingsRow('其他设备','撤销其他会话刷新令牌，保留本设备','<button id="settings-other-sessions">退出其他设备</button>')+settingsRow('当前设备','退出仅结束本设备会话，不影响其他设备','<button id="settings-signout">退出登录</button>')+'</section>'+
  '<section class="card settings-section"><h2>应用信息</h2>'+settingsRow('应用版本','TradeGo 2.0')+settingsRow('应用更新','保留待同步交易，不需要清除浏览器数据','<button id="settings-update">检查更新</button>')+settingsRow('安装方式','浏览器菜单添加至主屏幕；支持时可直接安装')+'<div class="settings-install">'+pwaControls+'</div></section></div>';
 }
 function renderRecycle(rows,cycles,total,canRestore){
@@ -1303,7 +1335,7 @@ const startupTimer=setTimeout(()=>{
   root.innerHTML=`<main class="auth"><section class="auth-card">${brand}<h1>连接尚未完成</h1><p>请检查网络或重新加载。已保存在设备上的待同步交易不会因此删除。</p><button class="primary" id="retry-startup">重新加载</button></section></main>`;
   root.querySelector('#retry-startup').onclick=()=>location.reload();
 },12000);
-if (recoveryLanding) renderAuth();
+if (recoveryLanding || emailChangeLanding) renderAuth();
 client.auth.onAuthStateChange((event, session) => {
   initialAuthObserved=true;clearTimeout(startupTimer);
   const next = session?.user ?? null;
@@ -1348,6 +1380,7 @@ client.auth.onAuthStateChange((event, session) => {
   }
   if (!next) renderAuth();
   else if (changed || !state.workspace) setTimeout(() => refresh().catch(workspaceError), 0);
+  else if(event==='USER_UPDATED'&&!dialog.open&&state.page==='settings')render();
 });
 
 document.addEventListener('visibilitychange', () => {
