@@ -297,8 +297,8 @@ function renderTable(trades, recycled, emptyText = '这个周期还没有交易'
     <td role="cell" class="trade-symbol"><span class="symbol-icon symbol-${html(t.symbol_code)}" aria-hidden="true">${symbolMark(t.symbol_code)}</span><strong>${html(t.symbol_code)}</strong>${t.review_status ? `<small class="review-label muted">${reviewStatusLabel(t.review_status)}</small>` : ''}</td>
     <td role="cell" class="trade-direction"><span class="pill ${t.direction==='long'?'positive':'negative'}">${t.direction === 'long' ? '做多' : '做空'}</span></td>
     <td role="cell" class="trade-time"><small>${dateText(t.opened_at)}</small><small>→ ${dateText(t.closed_at)}</small>${full&&(t.review_notes||t.entry_reason)?`<small class="trade-note">${html(t.review_notes||t.entry_reason)}</small>`:''}</td>
-    ${full?`<td class="desktop-price">${html(t.open_price??'—')}</td><td class="desktop-price">${html(t.close_price??'—')}</td><td class="desktop-price">${html(t.quantity??'—')} ${html(t.quantity_unit??'')}</td>`:''}<td role="cell" class="trade-pnl ${pnlTone(t.final_net_pnl)}"><strong>${money(t.final_net_pnl)}</strong></td>
-    <td role="cell" class="trade-r"><small>R</small> ${t.r_multiple == null ? '—' : Number(t.r_multiple).toFixed(2)}</td>
+    ${full?`<td class="desktop-price">${html(t.open_price??'—')}</td><td class="desktop-price">${html(t.close_price??'—')}</td><td class="desktop-price">${html(t.quantity??'—')} ${html(t.quantity_unit??'')}</td>`:''}<td role="cell" class="trade-pnl ${pnlTone(t.final_net_pnl)}"><strong>${money(t.final_net_pnl)}</strong><small class="trade-currency" aria-hidden="true">USD</small></td>
+    <td role="cell" class="trade-r"><small>R</small> <b>${t.r_multiple == null ? '—' : Number(t.r_multiple).toFixed(2)}</b></td>
     <td role="cell" class="trade-result"><span class="pill ${pnlTone(t.final_net_pnl)}">${resultName(t.final_net_pnl)}</span></td>
     <td role="cell" class="trade-action"><button class="row-action" data-trade="${html(t.id)}">${recycled ? '恢复' : '查看'} <span aria-hidden="true">›</span></button></td></tr>`).join('')}</tbody></table></div>`;
 }
@@ -636,7 +636,7 @@ function renderDashboard(cycle,account,live,flows,points,metric,rows){
  const rangeButtons=Object.entries({week:'1周',month:'1月',quarter:'3月',all:'全部'}).map(([id,label])=>`<button type="button" data-dash-range="${id}" aria-pressed="${state.dashboardRange===id}">${label}</button>`).join('');
  return `<section class="card capital-hero"><div class="section-head"><h2>账户资金 · USD</h2><span class="muted">${cycle?.status==='archived'?'已封存':'所选周期'}</span></div>
  <div class="capital-main"><div><span class="muted">当前权益</span><strong class="capital-total">${money(equity)}</strong></div><div class="capital-spark">${!undated.length&&points.length>1?sparkline(points.map(p=>p.equity)):'<span class="muted">'+(undated.length?'存在未填平仓时间的交易':'暂无走势')+'</span>'}</div></div>
- <div class="capital-meta"><div><span>周期初始资金</span><strong>${money(initial)}</strong></div><div><span>累计净盈亏</span><strong class="${pnlTone(metric.net)}">${money(metric.net)} ${rate==null?'':`<small>${rate>0?'+':''}${rate.toFixed(2)}%</small>`}</strong></div></div></section>
+ <div class="capital-meta"><div><span>周期初始资金</span><strong>${money(initial)}</strong></div><div><span>累计净盈亏</span><strong class="${pnlTone(metric.net)}">${money(metric.net)} ${rate==null?'':`<small title="交易净盈亏 ÷ 周期初始资金；不含资金流水">${rate>0?'+':''}${rate.toFixed(2)}%</small>`}</strong></div></div></section>
  ${metricCards([['胜率',rateText(metric.winRate),'','◉',winEvidence(metric,live.length)],['PF',pfText(metric.profitFactor),'','∑'],['最大回撤',live.length?money(metric.drawdown):'—',metric.drawdown>0?'negative':'','↘'],['交易笔数',live.length,'','▥']],'core-metrics')}
  ${chronological.reason&&live.length?'<p class="muted chart-note">最大回撤金额为记录顺序估算：'+html(chronologyReason(chronological.reason))+'，并非已确认的真实平仓顺序。</p>':''}
  <div class="dashboard-trend-layout"><div class="dashboard-trends">

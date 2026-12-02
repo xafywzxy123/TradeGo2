@@ -252,3 +252,39 @@ dialog{border-radius:16px;background:#1b2028}.dialog-actions{position:sticky;bot
  .analysis-kpis .metric-evidence{gap:3px}
  #new-trade-images .new-image-fields{grid-template-columns:minmax(0,1fr)}
 }
+
+/* 45.6.2: refinements based on actual 45.5.1 browser screenshots.
+   Preserve separate charts, all metric cards, dates and table data. */
+.trade-currency{display:none}
+.trade-r b{font-weight:650;font-variant-numeric:tabular-nums}
+@media(min-width:1150px){
+ .page-overview .capital-hero{padding:14px 18px}
+ .page-overview .capital-main{margin-top:7px}
+ .page-overview .capital-meta{margin-top:10px;padding-top:9px}
+ .page-overview .core-metrics{gap:10px;margin-bottom:10px}
+ .page-overview .core-metrics .metric{min-height:86px}
+ .page-overview .dashboard-trends .trend-panel{padding:12px 14px;margin-bottom:10px}
+ .page-overview .trend-panel canvas{height:185px}
+ .page-overview .trend-panel .chart-note{margin:5px 0}
+ .page-overview .dashboard-side .card{padding:12px 14px}
+ .page-overview .dashboard-side .catalog li{padding-block:8px}
+}
+@media(max-width:767px){
+ .page-trades .trades-list{padding:10px}
+ .page-trades .trade-table .trade-row{grid-template-columns:minmax(0,1fr) auto minmax(0,1fr) auto;gap:7px 6px;padding:10px}
+ .page-trades .trade-pnl strong{display:block;font-size:15px;line-height:1.2;overflow-wrap:anywhere}
+ .page-trades .trade-currency{display:block;color:var(--muted);font-size:9px;line-height:1.1;margin-top:2px}
+ .page-trades .trade-r{border-left:1px solid #34425a;padding-left:7px;white-space:normal;overflow-wrap:anywhere}
+ .page-trades .trade-r b{font-size:14px}
+ .page-trades .trade-time small{line-height:1.4}
+ .page-trades .trade-time .trade-note{margin-top:3px;color:#a8b4c8}
+ .page-trades .trade-action button{min-height:34px}
+ /* At the bottom of the scroll, the pagination must clear both fixed controls. */
+ .shell:has(.page-trades){padding-bottom:calc(150px + env(safe-area-inset-bottom,0px))}
+}
+@media(max-width:360px){
+ .page-trades .trade-table .trade-row{gap:5px 4px;padding:8px}
+ .page-trades .trade-pnl strong{font-size:13px}
+ .page-trades .trade-r b{font-size:12px}
+ .page-trades .trade-r{padding-left:4px}
+}
