@@ -10,7 +10,7 @@ import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleRepor
 import { calendarDays, groupTrades, shiftMonth, strategyBreakdown, strategyIdsOf, symbolBreakdown, tradeDay, tradeStatistics } from './analytics.js';
 import { imageStage, readImages, signImages, stages, uploadImage, validateImage } from './images.js';
 import { client, readStopHistory, writeStopHistory, deleteStopHistory, readTradeTags, readWorkspace, recoveryLanding, redirectTo, emailChangeLanding, emailChangeRedirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade, writeTradeWithStrategies, writeQueuedTrade } from './data.js';
-import { cashDelta, curves, money, serverInput, serverTime, summarize } from './metrics.js';
+import { cashDelta, cashCents, usdCents, sumCents, fromCents, compareTrades, FinancialDataError, curves, money, serverInput, serverTime, summarize } from './metrics.js';
 
 const root = document.querySelector('#app');
 const dialog = document.querySelector('#editor');
@@ -189,6 +189,7 @@ async function refresh() {
     }catch{/* Older API/network: read-only preview remains, never enable deletion. */}
   } catch (error) {
     if (version !== loadVersion || state.user?.id !== userId) return;
+    if(error instanceof FinancialDataError)throw error;
     const snapshot = store.snapshot();
     if (!snapshot) throw error;
     workspace = { ...snapshot, trades: [], cash: [], tags: [] };
@@ -230,6 +231,7 @@ function renderOffline(workspace, entries) {
 }
 
 function workspaceError(error) {
+  if(error instanceof FinancialDataError){state.workspace=null;if(dialog.open)dialog.close();}
   if (state.workspace) {
     notice(root, navigator.onLine ? (error.message || '同步失败，请重试。') : '当前离线，暂时无法同步交易。', true);
     return;
@@ -297,7 +299,7 @@ function render() {
   const cleanupLocked=t=>cleanupJobs.some(j=>j.trade_id===t.id&&j.state!=='completed');
   const canRestore=t=>!cleanupLocked(t)&&cycles.some(c=>c.id===t.cycle_id&&c.status==='active');
   state.recycleSelected=state.recycleSelected.filter(id=>recycleRows.some(t=>t.id===id&&canRestore(t)));
-  const filtered=[...live].sort((a,b)=>Date.parse(b.closed_at??b.created_at)-Date.parse(a.closed_at??a.created_at)).filter(t=>(!state.tradeFrom||(tradeDay(t)&&tradeDay(t)>=state.tradeFrom))&&(!state.tradeTo||(tradeDay(t)&&tradeDay(t)<=state.tradeTo))&&(!state.tradeSymbol||t.symbol_code===state.tradeSymbol)&&(!state.tradeDirection||t.direction===state.tradeDirection)&&(!state.tradeResult||resultName(t.final_net_pnl)===state.tradeResult)&&(!state.tradeSearch||[t.symbol_code,t.review_notes,t.entry_reason,t.exit_reason].some(v=>String(v??'').toLowerCase().includes(state.tradeSearch.toLowerCase()))));
+  const filtered=[...live].sort((a,b)=>compareTrades(b,a)).filter(t=>(!state.tradeFrom||(tradeDay(t)&&tradeDay(t)>=state.tradeFrom))&&(!state.tradeTo||(tradeDay(t)&&tradeDay(t)<=state.tradeTo))&&(!state.tradeSymbol||t.symbol_code===state.tradeSymbol)&&(!state.tradeDirection||t.direction===state.tradeDirection)&&(!state.tradeResult||resultName(t.final_net_pnl)===state.tradeResult)&&(!state.tradeSearch||[t.symbol_code,t.review_notes,t.entry_reason,t.exit_reason].some(v=>String(v??'').toLowerCase().includes(state.tradeSearch.toLowerCase()))));
   const filteredStats=tradeStatistics(filtered);
   const pageCount=Math.max(1,Math.ceil(filtered.length/state.tradePageSize));state.tradePage=Math.min(pageCount,state.tradePage);
   const pageTrades=filtered.slice((state.tradePage-1)*state.tradePageSize,state.tradePage*state.tradePageSize);
@@ -592,7 +594,7 @@ function renderDashboard(cycle,account,live,flows,points,metric,rows){
  const equity=cycle?.ending_capital??points.at(-1).equity;
  const rate=initial>0?100*metric.net/initial:null;
  const selected=rows.find(r=>r.day===state.dashboardDay);
- const latest=[...live].sort((a,b)=>Date.parse(b.closed_at??b.created_at)-Date.parse(a.closed_at??a.created_at)).slice(0,5);
+ const latest=[...live].sort((a,b)=>compareTrades(b,a)).slice(0,5);
  const undated=live.filter(t=>!t.closed_at);
  const optionalMoney=value=>value==null?'—':money(value);
  const rangeButtons=Object.entries({week:'1周',month:'1月',quarter:'3月',all:'全部'}).map(([id,label])=>`<button type="button" data-dash-range="${id}" aria-pressed="${state.dashboardRange===id}">${label}</button>`).join('');
@@ -1124,9 +1126,9 @@ function bindTradeImages(details, trade, active, userId) {
 }
 
 function renderFunds(cycle,account,flows,points,cycles,live){
- const sum=type=>flows.filter(f=>f.type===type).reduce((total,f)=>total+Math.round(Number(f.amount)*100),0)/100;
+ const sum=type=>fromCents(sumCents(flows.filter(f=>f.type===type).map(f=>usdCents(f.amount))));
  const deposit=sum('deposit'),withdrawal=sum('withdrawal'),adjustment=sum('adjustment');
- const net=flows.reduce((total,flow)=>total+Math.round(cashDelta(flow)*100),0)/100;
+ const net=fromCents(sumCents(flows.map(cashCents)));
  const active=cycle?.status==='active',anyActive=cycles.some(c=>c.status==='active');
  const equity=cycle?.ending_capital??points.at(-1).equity;
  const metric=tradeStatistics(live),rows=cycle?dashboardDays(cycle.initial_capital,live,flows):[];
@@ -1145,6 +1147,7 @@ function accountCapitalEditor(account) {
   openEditor('设置账户默认初始资金', `<p>用于新周期的手动初始资金默认值。</p>
     <label>初始资金（USD）<input name="capital" type="number" step="0.01" min="0" value="${html(account.initial_capital)}" required></label>`,
     '保存', async data => {
+      if(usdCents(data.get('capital'))<0)throw Error('初始资金不得为负。');
       const updated = unwrap(await client.from('accounts').update({ initial_capital: data.get('capital') })
         .eq('id', account.id).eq('version', account.version).select('id').maybeSingle());
       if (!updated) throw new Error('账户已在其他设备更新。请刷新后重试。');
@@ -1161,7 +1164,7 @@ function cashEditor(cycle, flow) {
     '保存流水', async data => {
       const type = data.get('type');
       const amount = data.get('amount');
-      if (!Number(amount) || (type !== 'adjustment' && Number(amount) < 0)) {
+      if (!usdCents(amount) || (type !== 'adjustment' && usdCents(amount) < 0)) {
         throw new Error(type === 'adjustment' ? '调整金额必须为非零值。' : '存入和取出金额必须大于零。');
       }
       const at = data.get('at');
@@ -1253,6 +1256,7 @@ function cycleEditor(previous, account) {
     <label id="capital-label">初始资金（USD）<input name="capital" type="number" min="0" step="0.01" value="${html(account.initial_capital)}" required></label>`,
     '创建周期', async data => {
       const mode = data.get('mode');
+      if(mode==='reset'&&usdCents(data.get('capital'))<0)throw Error('初始资金不得为负。');
       const cycle = unwrap(await client.rpc('create_trading_cycle', {
         p_account_id: account.id, p_capital_mode: mode,
         p_initial_capital: mode === 'reset' ? data.get('capital') : null,
@@ -1401,6 +1405,8 @@ function tradeEditor(trade, recycled = false) {
         initial_stop_price: optional('initial_stop_price'), final_stop_price: optional('final_stop_price'),
         initial_risk_pct: optional('initial_risk_pct'), planned_rr: optional('planned_rr'), ...reviewPayload(data),
       };
+      usdCents(payload.final_net_pnl);
+      if(payload.initial_risk_amount!=null&&usdCents(payload.initial_risk_amount)<=0)throw Error('初始风险必须大于零。');
       if(trade){
         const changed=['initial_stop_price','initial_risk_amount'].filter(k=>{
           const before=trade[k]==null?null:Number(trade[k]),after=payload[k]==null?null:Number(payload[k]);

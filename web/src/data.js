@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { projectKey, projectUrl } from './config.js';
 import { normalizeQueuedTrade } from './offline.js';
+import { assertFinancialWorkspace,usdCents } from './metrics.js';
 
 // Capture callback intent before the SDK consumes and clears URL fragments.
 const callbackUrl = new URL(location.href);
@@ -42,10 +43,12 @@ export async function readWorkspace() {
     list('strategies', query => query.order('name').order('id')),
     list('mistake_tags', query => query.order('sort_order').order('name').order('id')),
   ]);
-  return { account, cycles, trades: trades.map(({ trade_strategies, trade_mistake_tags, ...trade }) => ({
+  const workspace={ account, cycles, trades: trades.map(({ trade_strategies, trade_mistake_tags, ...trade }) => ({
     ...trade, strategy_ids: (trade_strategies ?? []).map(link => link.strategy_id),
     mistake_tag_ids: (trade_mistake_tags ?? []).map(link => link.tag_id),
   })), cash, strategies, tags };
+  assertFinancialWorkspace(workspace);
+  return workspace;
 }
 
 async function writeVersioned(table, payload, original, label) {
@@ -99,6 +102,8 @@ export async function writeQueuedTrade(userId, entry) {
   const find = () => client.from('trades').select('id').eq('id', entry.id).eq('user_id', userId).maybeSingle();
   if (unwrap(await find())) return;
   const normalized = normalizeQueuedTrade(entry);
+  usdCents(normalized.payload.final_net_pnl);
+  if(normalized.payload.initial_risk_amount!=null)usdCents(normalized.payload.initial_risk_amount);
   const { error } = await client.rpc('save_trade_with_strategies', {
     p_trade_id: normalized.id, p_expected_version: null, p_payload: normalized.payload,
     p_strategy_ids: normalized.strategyIds,

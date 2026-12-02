@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {summarize,curves,serverInput} from '../src/metrics.js';
+import {summarize,curves,serverInput,usdCents,fromCents,addCents,MAX_SAFE_UNITS,tradeSequence,compareTrades,assertFinancialWorkspace,FinancialDataError} from '../src/metrics.js';
 import {tradeStatistics,groupTrades,strategyBreakdown,symbolBreakdown} from '../src/analytics.js';
 import {dashboardDays} from '../src/dashboard.js';
 import {analysisSeries,filterAnalytics} from '../src/analytics-view.js';
@@ -74,4 +74,41 @@ test('seal rejects pending or malformed local queue and offline state',()=>{
  assert.throws(()=>assertCycleSealReady([],false),/联网/);
  assert.throws(()=>assertCycleSealReady(null,true),/待同步/);
  assert.doesNotThrow(()=>assertCycleSealReady([],true));
+});
+
+test('strict decimal cents rejects missing, non-finite, excess precision and unsafe values',()=>{
+ for(const [v,expected] of [['0.29',29],['-0.29',-29],['.01',1],['-0.00',0],[0.07,7],['12.3400',1234]])
+   assert.equal(usdCents(v),expected);
+ for(const v of [null,undefined,'',true,NaN,Infinity,'NaN','1e9','0.001','45035996273704.96','9999999999999999.99'])
+   assert.throws(()=>usdCents(v),FinancialDataError);
+ assert.equal(usdCents('45035996273704.95'),MAX_SAFE_UNITS);
+ assert.equal(usdCents(fromCents(MAX_SAFE_UNITS)),MAX_SAFE_UNITS);
+ assert.throws(()=>addCents(MAX_SAFE_UNITS,1),FinancialDataError);
+ assert.throws(()=>summarize([{final_net_pnl:'45035996273704.95'},{final_net_pnl:'0.01'}]),FinancialDataError);
+ assert.throws(()=>summarize([{final_net_pnl:'1.00',r_multiple:'oops'}]),FinancialDataError);
+});
+test('large but safe initial capital does not erase a one-cent dated PnL',()=>{
+ const t={...rows[0],final_net_pnl:'0.01'};
+ const day=dashboardDays('35184372088832.00',[t],[])[0];
+ assert.equal(day.pnl,0.01);assert.equal(usdCents(day.equity),3518437208883201);
+ assert.equal(tradeStatistics([t]).net,0.01);
+});
+test('same-close ties are stable across reversed input; actual microseconds precede tie keys',()=>{
+ const base={...rows[0],closed_at:'2026-12-01T12:00:00.000001Z',created_at:'2026-12-05T00:00:00Z'};
+ const set=[{...base,id:'z',final_net_pnl:30},{...base,id:'a',final_net_pnl:-10},
+   {...base,id:'0',closed_at:'2026-12-01T12:00:00.000002Z',final_net_pnl:-20}];
+ assert.deepEqual([...set].sort(compareTrades).map(x=>x.id),['a','z','0']);
+ assert.deepEqual(tradeSequence(set).map(p=>p.net),[-1000,2000,0]);
+ assert.deepEqual(tradeSequence([...set].reverse()).map(p=>p.net),[-1000,2000,0]);
+ assert.equal(tradeStatistics(set).drawdown,20);
+ assert.equal(analysisSeries(set,'day')[0].drawdown,20);
+ assert.deepEqual(curves(100,set,[]),curves(100,[...set].reverse(),[]));
+ assert.deepEqual(dashboardDays(100,set,[])[0].trades.map(t=>t.id),['a','z','0']);
+});
+test('workspace safety rejects an unsafe aggregate even if individual inputs fit; leaves source intact',()=>{
+ const safe={account:{initial_capital:'100.00'},cycles:[{initial_capital:'100.00'}],trades:rows,cash:flows};
+ assert.doesNotThrow(()=>assertFinancialWorkspace(safe));
+ const large={...safe,trades:[{final_net_pnl:'45035996273704.95'}],cash:[]};
+ assert.throws(()=>assertFinancialWorkspace(large),FinancialDataError);
+ assert.equal(large.trades[0].final_net_pnl,'45035996273704.95');
 });

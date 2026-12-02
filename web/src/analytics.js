@@ -1,4 +1,4 @@
-import { serverInput, summarize } from './metrics.js';
+import { serverInput, summarize, aggregateTrades, tradeSequence, fromCents } from './metrics.js';
 
 const dayMs = 86400000;
 const dayKey = value => new Date(value).toISOString().slice(0, 10);
@@ -32,34 +32,18 @@ export function groupTrades(trades, period) {
 }
 
 export function tradeStatistics(trades) {
-  const results = summarize(trades);
-  const ordered = [...trades].sort((a, b) =>
-    Date.parse(a.closed_at ?? a.created_at) - Date.parse(b.closed_at ?? b.created_at) ||
-    Date.parse(a.created_at) - Date.parse(b.created_at) || (a.id ?? '').localeCompare(b.id ?? ''));
-  let net = 0;
-  let peak = 0;
-  let drawdown = 0;
-  let profit = 0;
-  let loss = 0;
-  for (const trade of ordered) {
-    const pnl = Math.round(Number(trade.final_net_pnl) * 100);
-    net += pnl;
-    peak = Math.max(peak, net);
-    drawdown = Math.max(drawdown, peak - net);
-    profit += Math.max(pnl, 0);
-    loss += Math.max(-pnl, 0);
-  }
+  const {profit,loss,...results}=aggregateTrades(trades);
+  const drawdown=tradeSequence(trades).reduce((max,p)=>Math.max(max,p.drawdown),0);
   return {
     ...results,
-    breakeven: trades.length - results.wins - results.losses,
-    averageWin: results.wins ? profit / (100 * results.wins) : null,
-    averageLoss: results.losses ? loss / (100 * results.losses) : null,
-    payoffRatio: results.wins && results.losses ? (profit / results.wins) / (loss / results.losses) : null,
-    expectancy: trades.length ? results.net / trades.length : null,
-    drawdown: drawdown / 100,
+    breakeven: trades.length-results.wins-results.losses,
+    averageWin:results.wins?fromCents(profit)/results.wins:null,
+    averageLoss:results.losses?fromCents(loss)/results.losses:null,
+    payoffRatio:results.wins&&results.losses?(profit/results.wins)/(loss/results.losses):null,
+    expectancy:trades.length?results.net/trades.length:null,
+    drawdown:fromCents(drawdown),
   };
 }
-
 
 export function strategyIdsOf(trade) {
   const ids = Array.isArray(trade?.strategy_ids) ? trade.strategy_ids : [];

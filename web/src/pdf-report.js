@@ -3,7 +3,7 @@ import fontkit from '@pdf-lib/fontkit';
 import fontUrl from '@expo-google-fonts/noto-sans-sc/400Regular/NotoSansSC_400Regular.ttf?url';
 import { client, unwrap, readStopHistory } from './data.js';
 import { imageStage, readImages, stages } from './images.js';
-import { money, serverInput } from './metrics.js';
+import { money, serverInput, tradeSequence, fromCents } from './metrics.js';
 import { stopTimeline } from './stop-history.js';
 import { disciplineFields, reviewTextFields, reviewStatusLabel, reviewBreakdown } from './review.js';
 import { strategyBreakdown, symbolBreakdown, tradeStatistics } from './analytics.js';
@@ -146,10 +146,7 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
   y-=9;
   section('累计交易净盈亏曲线（不含存取款）',168);
   line('按平仓时间排序；未填平仓时间时按创建时间排序。',9,muted);
-  const ordered=[...trades].sort((a,b)=>Date.parse(a.closed_at??a.created_at)-Date.parse(b.closed_at??b.created_at)||
-    Date.parse(a.created_at)-Date.parse(b.created_at)||String(a.id).localeCompare(String(b.id)));
-  let cents=0;
-  const points=[0,...ordered.map(t=>(cents+=Math.round(Number(t.final_net_pnl)*100))/100)];
+  const points=[0,...tradeSequence(trades).map(p=>fromCents(p.net))];
   const low=points.reduce((a,b)=>Math.min(a,b),0),high=points.reduce((a,b)=>Math.max(a,b),0);
   const pad=(high-low||1)*.08,min=low-pad,max=high+pad;
   const x0=left+76,x1=right-8,top=y-8,bottom=top-108;
