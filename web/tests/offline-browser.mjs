@@ -25,6 +25,7 @@ let optionalMail=true;
 const reportObjects = new Map();
 const reportWrites = [];
 let reportRevision='report.pdf';
+let cleanupEnabled=false, cleanupJobs=[];
 const stops = new Map();
 
 const hiddenAssets=[];
@@ -67,10 +68,17 @@ try {
       return send({optional_security_email:optionalMail});
     }
     if(url.pathname.endsWith('/rpc/my_cycle_report_revision'))return send(reportRevision);
+    if(url.pathname.endsWith('/rpc/my_trade_cleanup_status'))return send({enabled:cleanupEnabled,jobs:cleanupJobs});
     if(url.pathname.endsWith('/rpc/preview_trade_image_cleanup')){
       const args=request.postDataJSON();return send({trade_id:args.p_trade_id,version:args.p_expected_version,linked_count:2,object_count:2,orphan_count:0,missing_count:0,blocked_count:0,execute_enabled:false});
     }
-    if(url.pathname.endsWith('/rpc/lock_my_trade_cleanup'))throw Error('Read-only UI must not start a cleanup task');
+    if(url.pathname.endsWith('/rpc/lock_my_trade_cleanup')){
+      assert.equal(cleanupEnabled,true,'disabled UI must not start a task');
+      const args=request.postDataJSON();assert.equal(args.p_confirm,'PERMANENT_DELETE');
+      const row=cloud.get(args.p_trade_id);assert(row?.deleted_at);assert.equal(row.version,args.p_expected_version);
+      cleanupJobs=[{trade_id:row.id,cycle_id:row.cycle_id,state:'locked',attempts:0,created_at:new Date().toISOString()}];
+      return send({trade_id:row.id,state:'locked',final_delete_enabled:false});
+    }
     if (url.pathname.endsWith('/accounts')) return send([account]);
     if (url.pathname.endsWith('/trading_cycles')) return send([cycle]);
     if (url.pathname.endsWith('/strategies')) return send(strategies);
@@ -615,6 +623,26 @@ try {
   assert.equal(reportWrites.length,3,'all-cycle long report must not overwrite private cycle report');
   execFileSync('python3',['tests/check-pdf-render.py',longReport.path],{stdio:'inherit'});
   console.log('PASS: PDF-only reports, unique trade totals, all/date/cycle scopes and mocked PDF overwrite/readback; long report pagination');
+  // Explicitly enable only this browser fixture, never the hosted database.
+  cleanupEnabled=true;
+  await page.getByRole('button',{name:'更多',exact:true}).click();
+  await page.getByRole('button',{name:'回收站',exact:true}).click();
+  await page.locator('#cleanup-refresh').click();
+  await page.getByText('提交后不可撤销；以服务器状态为准。',{exact:true}).waitFor();
+  await page.getByRole('button',{name:'永久删除检查',exact:true}).click();
+  await page.getByLabel('输入「永久删除」确认').fill('错误');
+  await page.getByLabel('我已确认其他设备的待同步交易已处理').check();
+  await page.getByRole('button',{name:'确认永久删除',exact:true}).click();
+  await page.getByText('请完整输入永久删除并确认同步状态。',{exact:true}).waitFor();
+  assert.equal(cleanupJobs.length,0);
+  await page.getByLabel('输入「永久删除」确认').fill('永久删除');
+  await page.getByRole('button',{name:'确认永久删除',exact:true}).click();
+  await page.getByText('删除任务已受理，尚未完成。请刷新删除任务查看结果。',{exact:true}).waitFor();
+  assert.equal(cleanupJobs.length,1);
+  assert.equal(await page.locator('[data-recycle-check]').isDisabled(),true);
+  assert.equal(await page.locator('[data-delete-preview]').count(),0);
+  await page.screenshot({path:'ui-screenshots/mobile-cleanup-task.png',fullPage:true});
+  console.log('PASS: disabled deletion default, typed confirmation, task acceptance and locked recycle UI');
 
 } finally {
   try{for(const path of hiddenAssets)await rename(path+'.test-hidden',path);}

@@ -177,6 +177,14 @@ async function refresh() {
   try {
     if (!navigator.onLine) throw new Error('当前离线。');
     workspace = await readWorkspace();
+    workspace.cleanupJobs=[];workspace.cleanupEnabled=false;
+    try{
+      const cleanup=await client.rpc('my_trade_cleanup_status');
+      if(!cleanup.error&&Array.isArray(cleanup.data?.jobs)){
+        workspace.cleanupJobs=cleanup.data.jobs;
+        workspace.cleanupEnabled=cleanup.data.enabled===true;
+      }
+    }catch{/* Older API/network: read-only preview remains, never enable deletion. */}
   } catch (error) {
     if (version !== loadVersion || state.user?.id !== userId) return;
     const snapshot = store.snapshot();
@@ -283,7 +291,9 @@ function render() {
   const corePages=['overview','trades','analytics','calendar'];
   const navButton=([id,label])=>`<button class="${corePages.includes(id)?'nav-core':'nav-extra'}" data-page="${id}" ${state.page===id?'aria-current="page"':''}><span class="nav-icon" aria-hidden="true">${navIcons[id]}</span><span>${label}</span></button>`;
   const recycleRows=trades.filter(t=>t.deleted_at&&(state.recycleScope==='all'||t.cycle_id===state.recycleScope)&&(!state.recycleSymbol||t.symbol_code===state.recycleSymbol)&&[t.symbol_code,t.review_notes,t.entry_reason,t.exit_reason].some(v=>String(v??'').toLowerCase().includes(state.recycleSearch.trim().toLowerCase()))).sort((a,b)=>Date.parse(b.deleted_at)-Date.parse(a.deleted_at));
-  const canRestore=t=>cycles.some(c=>c.id===t.cycle_id&&c.status==='active');
+  const cleanupJobs=state.workspace.cleanupJobs??[];
+  const cleanupLocked=t=>cleanupJobs.some(j=>j.trade_id===t.id&&j.state!=='completed');
+  const canRestore=t=>!cleanupLocked(t)&&cycles.some(c=>c.id===t.cycle_id&&c.status==='active');
   state.recycleSelected=state.recycleSelected.filter(id=>recycleRows.some(t=>t.id===id&&canRestore(t)));
   const filtered=[...live].sort((a,b)=>Date.parse(b.closed_at??b.created_at)-Date.parse(a.closed_at??a.created_at)).filter(t=>(!state.tradeFrom||(tradeDay(t)&&tradeDay(t)>=state.tradeFrom))&&(!state.tradeTo||(tradeDay(t)&&tradeDay(t)<=state.tradeTo))&&(!state.tradeSymbol||t.symbol_code===state.tradeSymbol)&&(!state.tradeDirection||t.direction===state.tradeDirection)&&(!state.tradeResult||resultName(t.final_net_pnl)===state.tradeResult)&&(!state.tradeSearch||[t.symbol_code,t.review_notes,t.entry_reason,t.exit_reason].some(v=>String(v??'').toLowerCase().includes(state.tradeSearch.toLowerCase()))));
   const filteredStats=tradeStatistics(filtered);
@@ -317,7 +327,7 @@ function render() {
     state.page === 'calendar' ? renderCalendar(live, month, state.day, today) :
     state.page === 'reports' ? renderDataCenter(cycle,trades,cycles,entries) :
     state.page==='settings'?renderSettings(account,entries):
-    state.page==='recycle'?renderRecycle(recycleRows,cycles,trades.filter(t=>t.deleted_at).length,canRestore):
+    state.page==='recycle'?renderRecycle(recycleRows,cycles,trades.filter(t=>t.deleted_at).length,canRestore,cleanupJobs):
     state.page==='trades'?renderTradePage(pageTrades,selectedTrade,filtered.length,pageCount):''}
     </main></div>${cycle?.status === 'active' && !recycled && ['overview', 'trades'].includes(state.page) ? '<button class="primary floating" id="new-trade" aria-label="新增交易 · 记一笔">＋ 新增交易</button>' : ''}`;
   const bind = (selector, action) => {
@@ -333,6 +343,7 @@ function render() {
   });
   root.querySelectorAll('[data-trade]').forEach(button => button.onclick = () => {
     const trade=trades.find(t=>t.id===button.dataset.trade);if(!trade)return;
+    if(recycled&&cleanupLocked(trade)){notice(root.querySelector('main'),'该交易正在永久删除流程中，不可恢复或编辑。请查看删除任务。');return;}
     if(recycled)tradeEditor(trade,true);
     else if(state.page==='trades'&&matchMedia('(min-width:1150px)').matches){state.tradeSelected=trade.id;render();}
     else tradeDetail(trade);
@@ -472,6 +483,7 @@ function render() {
   });
   bind('#recycle-all',()=>{state.recycleSelected=recycleRows.filter(canRestore).map(t=>t.id);render();});
   bind('#recycle-clear',()=>{state.recycleSelected=[];render();});
+  bind('#cleanup-refresh',()=>refresh().catch(workspaceError));
   root.querySelectorAll('[data-delete-preview]').forEach(button=>button.onclick=async()=>{
     const trade=recycleRows.find(t=>t.id===button.dataset.deletePreview);
     const owner=state.user?.id;
@@ -482,7 +494,22 @@ function render() {
       const plan=unwrap(await client.rpc('preview_trade_image_cleanup',{p_trade_id:trade.id,p_expected_version:trade.version}));
       if(!sameDialog())return;
       if(plan.trade_id!==trade.id||plan.version!==trade.version||plan.execute_enabled!==false)throw Error('检查结果不一致。');
-      openEditor('永久删除检查','<p class="negative">永久删除不可恢复。将影响交易、关联策略与错误标签、止损历史及交易截图，并使该周期旧报告失效。</p><p>关联截图：'+html(plan.linked_count)+'；文件：'+html(plan.object_count)+'；孤立文件：'+html(plan.orphan_count)+'；缺失：'+html(plan.missing_count)+'；阻止项：'+html(plan.blocked_count)+'。</p><p>当前仅开放只读检查，永久删除尚未开放。没有启动清理任务，也没有删除任何数据。</p>',null,null);
+      const summary='<p class="negative">永久删除不可恢复。将影响交易、关联策略与错误标签、止损历史及交易截图，并使该周期旧报告失效。</p><p>关联截图：'+html(plan.linked_count)+'；文件：'+html(plan.object_count)+'；孤立文件：'+html(plan.orphan_count)+'；缺失：'+html(plan.missing_count)+'；阻止项：'+html(plan.blocked_count)+'。</p>';
+      const eligible=state.workspace.cleanupEnabled===true&&plan.blocked_count===0&&storeFor(owner).list().length===0;
+      if(!eligible){
+        openEditor('永久删除检查',summary+'<p>当前仅开放只读检查，永久删除尚未开放。没有启动清理任务，也没有删除任何数据。</p>',null,null);
+        return;
+      }
+      openEditor('永久删除检查',summary+'<p>确认其他设备没有待同步交易。提交后将锁定此交易，不能取消或恢复；后台完成后可重新生成该周期 PDF。已下载文件不会被远程擦除。</p><label>输入「永久删除」确认<input name="confirm_delete" autocomplete="off" required></label><label class="check"><input name="devices_synced" type="checkbox" required>我已确认其他设备的待同步交易已处理</label>','确认永久删除',async form=>{
+        if(form.get('confirm_delete')!=='永久删除'||!form.has('devices_synced'))throw Error('请完整输入永久删除并确认同步状态。');
+        if(state.user?.id!==owner||offlineMode||!navigator.onLine||storeFor(owner).list().length)throw Error('请联网并完成待同步交易后再操作。');
+        const result=unwrap(await client.rpc('lock_my_trade_cleanup',{p_trade_id:trade.id,p_expected_version:trade.version,p_confirm:'PERMANENT_DELETE'}));
+        if(result.trade_id!==trade.id||!['locked','cleaning','retry','verified'].includes(result.state))throw Error('任务结果未确认，请刷新删除任务状态。');
+        return result;
+      },undefined,undefined,undefined,result=>{
+        if(state.user?.id!==owner)return;
+        notice(root.querySelector('main'),'删除任务已受理，尚未完成。请刷新删除任务查看结果。');
+      });
     }catch(e){if(sameDialog())openEditor('永久删除检查','<p>检查暂不可用、记录版本已变化或周期已封存。请刷新后重试。没有删除数据。</p>',null,null);}
   });
   bind('#recycle-restore',()=>{
@@ -730,13 +757,15 @@ function renderSettings(account,entries){
  '<section class="card settings-section"><h2>安全设置</h2>'+settingsRow('可选安全邮件','偏好存储；邮件发送尚未接入','<button id="settings-security-mail">管理偏好</button>')+settingsRow('密码管理','通过验证邮件重置','<button id="settings-password">重置密码</button>')+settingsRow('登录会话','仅显示本账户的登录会话','<button id="settings-sessions">查看会话</button>')+settingsRow('其他设备','撤销其他会话刷新令牌，保留本设备','<button id="settings-other-sessions">退出其他设备</button>')+settingsRow('当前设备','退出仅结束本设备会话，不影响其他设备','<button id="settings-signout">退出登录</button>')+'</section>'+
  '<section class="card settings-section"><h2>应用信息</h2>'+settingsRow('应用版本','TradeGo 2.0')+settingsRow('应用更新','保留待同步交易，不需要清除浏览器数据','<button id="settings-update">检查更新</button>')+settingsRow('安装方式','浏览器菜单添加至主屏幕；支持时可直接安装')+'<div class="settings-install">'+pwaControls+'</div></section></div>';
 }
-function renderRecycle(rows,cycles,total,canRestore){
+function renderRecycle(rows,cycles,total,canRestore,cleanupJobs=[]){
  const selected=new Set(state.recycleSelected),available=rows.filter(canRestore);
  const filters='<section class="card recycle-filters"><div class="section-head"><h2>已删除交易</h2><span class="muted">共 '+total+' 笔</span></div><p class="muted chart-note">删除不计入统计；恢复后重新纳入所属周期。已封存周期仅可查看。</p><div class="filters"><label>周期<select id="recycle-scope"><option value="all">全部周期</option>'+cycles.map(c=>'<option value="'+html(c.id)+'" '+(state.recycleScope===c.id?'selected':'')+'>'+html(title(c))+'</option>').join('')+'</select></label><label>品种<select id="recycle-symbol"><option value="">全部品种</option>'+symbols.map(s=>'<option '+(state.recycleSymbol===s?'selected':'')+'>'+s+'</option>').join('')+'</select></label><label>搜索<input id="recycle-search" type="search" value="'+html(state.recycleSearch)+'" placeholder="品种或备注"></label></div>'+
  '<div class="recycle-actions"><button id="recycle-all" '+(!available.length?'disabled':'')+'>选择可恢复项</button><button id="recycle-clear" '+(!selected.size?'disabled':'')+'>取消选择</button><button id="recycle-restore" class="primary" '+(!selected.size?'disabled':'')+'>恢复所选 ('+selected.size+')</button></div></section>';
- const items=rows.map(t=>{const active=canRestore(t),cycle=cycles.find(c=>c.id===t.cycle_id);
- return '<article class="card recycle-item"><div class="section-head"><label class="check recycle-check"><input type="checkbox" data-recycle-check value="'+html(t.id)+'" '+(selected.has(t.id)?'checked':'')+' '+(!active?'disabled':'')+'><span class="symbol-icon symbol-'+html(t.symbol_code)+'">'+symbolMark(t.symbol_code)+'</span><strong>'+html(t.symbol_code)+'</strong></label><strong class="'+pnlTone(t.final_net_pnl)+'">'+money(t.final_net_pnl)+'</strong></div><div class="recycle-meta"><span>'+html(cycle?title(cycle):'未知周期')+' · '+(active?'可恢复':'已封存 · 只读')+'</span><span>'+(t.direction==='long'?'做多':'做空')+'</span></div><p class="muted">平仓 '+dateText(t.closed_at)+'<br>删除 '+dateText(t.deleted_at)+' · UTC+2</p>'+(t.review_notes?'<p class="library-description">'+html(t.review_notes)+'</p>':'')+'<button data-trade="'+html(t.id)+'" class="row-action">'+(active?'查看及恢复':'查看')+'</button>'+(active?'<button type="button" data-delete-preview="'+html(t.id)+'" class="row-action danger">永久删除检查</button>':'')+'</article>';}).join('');
- return filters+(rows.length?'<div class="recycle-grid">'+items+'</div>':'<section class="card empty">没有符合条件的已删除交易</section>');
+ const labels={locked:'等待清理',cleaning:'正在清理',retry:'待重试',verified:'等待最终核验',completed:'数据库删除完成 · 残留复查中'};
+ const jobs='<section class="card"><div class="section-head"><h2>永久删除任务</h2><button id="cleanup-refresh">刷新任务状态</button></div><p class="muted chart-note">'+(state.workspace.cleanupEnabled?'提交后不可撤销；以服务器状态为准。':'永久删除执行入口未开启。')+'</p>'+(cleanupJobs.length?'<ul class="catalog">'+cleanupJobs.map(j=>'<li><div><strong>'+html(labels[j.state]??'未知状态')+'</strong><p class="muted">交易 '+html(String(j.trade_id).slice(0,8))+' · 尝试 '+html(j.attempts)+' 次 · '+dateText(j.created_at)+'</p></div></li>').join('')+'</ul>':'<p class="muted">暂无已查询的删除任务。</p>')+'</section>';
+ const items=rows.map(t=>{const active=canRestore(t),cycle=cycles.find(c=>c.id===t.cycle_id),locked=cleanupJobs.find(j=>j.trade_id===t.id&&j.state!=='completed');
+ return '<article class="card recycle-item"><div class="section-head"><label class="check recycle-check"><input type="checkbox" data-recycle-check value="'+html(t.id)+'" '+(selected.has(t.id)?'checked':'')+' '+(!active?'disabled':'')+'><span class="symbol-icon symbol-'+html(t.symbol_code)+'">'+symbolMark(t.symbol_code)+'</span><strong>'+html(t.symbol_code)+'</strong></label><strong class="'+pnlTone(t.final_net_pnl)+'">'+money(t.final_net_pnl)+'</strong></div><div class="recycle-meta"><span>'+html(cycle?title(cycle):'未知周期')+' · '+(locked?(labels[locked.state]??'删除处理中'):(active?'可恢复':'已封存 · 只读'))+'</span><span>'+(t.direction==='long'?'做多':'做空')+'</span></div><p class="muted">平仓 '+dateText(t.closed_at)+'<br>删除 '+dateText(t.deleted_at)+' · UTC+2</p>'+(t.review_notes?'<p class="library-description">'+html(t.review_notes)+'</p>':'')+(locked?'':'<button data-trade="'+html(t.id)+'" class="row-action">'+(active?'查看及恢复':'查看')+'</button>')+(active?'<button type="button" data-delete-preview="'+html(t.id)+'" class="row-action danger">永久删除检查</button>':'')+'</article>';}).join('');
+ return jobs+filters+(rows.length?'<div class="recycle-grid">'+items+'</div>':'<section class="card empty">没有符合条件的已删除交易</section>');
 }
 function renderDataCenter(cycle,trades,cycles,entries){
  const live=trades.filter(t=>!t.deleted_at);
