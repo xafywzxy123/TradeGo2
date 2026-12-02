@@ -356,3 +356,21 @@ test('report absence requires explicit 404, other errors do not authorize overwr
  await assert.rejects(()=>reportObjectFingerprint({error:{status:403,message:'forbidden'}}));
  await assert.rejects(()=>reportObjectFingerprint({data:new Blob([])}),/无法核验/);
 });
+
+import {parsePublicationState,readPublicationState,publishManagedReport,captureManagedBaseline} from '../src/managed-report.js';
+test('managed report endpoint fallback is restricted to exact missing RPC',async()=>{
+ const missing={status:404,error:{code:'PGRST202',message:'Could not find public.my_report_publication_state'}};
+ assert.equal(await readPublicationState({rpc:async()=>missing},'cycle'),null);
+ await assert.rejects(()=>readPublicationState({rpc:async()=>missing},'cycle',{required:true}));
+ await assert.rejects(()=>readPublicationState({rpc:async()=>({status:403,error:{code:'42501'}})},'cycle'));
+ assert.throws(()=>parsePublicationState({epoch:'report.pdf',generation:null,filename:'other.pdf'}));
+});
+test('managed report never commits corrupt staged bytes or falls back to overwrite',async()=>{
+ const base={epoch:'report.pdf',generation:null,filename:'report.pdf'},id='00000000-0000-4000-8000-000000000001',name='report-pub-'+id+'.pdf';
+ let commits=0,uploads=0;
+ const client={rpc:async(n)=>n==='my_report_publication_state'?{data:base}:n==='reserve_my_report_publication'?{data:{id,filename:name}}:(commits++,{data:base}),
+ storage:{from:()=>({download:async p=>p.endsWith(name)?{data:new Blob(['wrong'])}:{error:{status:404}},upload:async(p,f,o)=>{uploads++;assert.equal(o.upsert,false);return {data:{}};}})}};
+ const baseline=await captureManagedBaseline(client,'user','cycle',base);
+ await assert.rejects(()=>publishManagedReport({client,owner:'user',cycleId:'cycle',baseline,file:new Blob(['right']),fingerprint:'a'.repeat(64),verify:async()=>{}}),/校验失败/);
+ assert.equal(uploads,1);assert.equal(commits,0);
+});

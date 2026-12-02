@@ -2,6 +2,7 @@
 // Require an independent high-entropy scheduler token, not a user JWT.
 import {runCleanupPass} from './trade-cleanup.mjs';
 import {runSecurityMailPass} from './security-mail.mjs';
+import {runReportGcPass} from './report-gc.mjs';
 const response=(status,data)=>new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json','cache-control':'no-store'}});
 async function equalSecret(a,b){
  if(typeof a!=='string'||typeof b!=='string'||a.length>2048||b.length<32)return false;
@@ -11,7 +12,7 @@ async function equalSecret(a,b){
  for(let i=0;i<u.length;i++)diff|=u[i]^v[i];
  return diff===0;
 }
-export function createMaintenanceHandler({token,serviceKeys,enabled=false,cleanup=false,mail=false,makeAdmin,sendMail}={}){
+export function createMaintenanceHandler({token,serviceKeys,enabled=false,cleanup=false,reportGc=false,mail=false,makeAdmin,sendMail}={}){
  return async request=>{
   if(request.method!=='POST')return response(405,{error:'method'});
   if(!await equalSecret(request.headers.get('x-tradego-scheduler-token'),token))return response(401,{error:'unauthorized'});
@@ -28,6 +29,7 @@ export function createMaintenanceHandler({token,serviceKeys,enabled=false,cleanu
     const results=await runCleanupPass(admin);
     stats.cleanup={processed:results.length,completed:results.filter(r=>r.state==='completed').length,retry:results.filter(r=>r.state==='retry').length,busy:results.filter(r=>r.state==='busy').length};
    }
+   if(reportGc)stats.reportGc=await runReportGcPass(admin);
    if(mail)stats.mail=await runSecurityMailPass(admin,sendMail);
    // No paths, IDs, email addresses, credentials or raw exception messages.
    return response(200,{ok:true,...stats});

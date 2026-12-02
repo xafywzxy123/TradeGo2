@@ -934,7 +934,7 @@ function bindReports(cycle) {
       if (scope === 'cycle' && !skipped && !baselineKnown)notice(form,'无法核验已有云端报告，未覆盖；已下载本地副本。',true);
       if (scope === 'cycle' && !skipped && baselineKnown) {
         try {
-          await saveCycleReport(userId,cycle.id,file,revision,baseline,()=>verifyReportSnapshot(workspace,trades,selectedStages,details));
+          await saveCycleReport(userId,cycle.id,file,revision,baseline,async()=>{if(!stillHere())throw Error('报告页面已离开。');await verifyReportSnapshot(workspace,trades,selectedStages,details);},source.fingerprint);
           uploaded = true;
           const stored = await readCycleReport(userId,cycle.id,revision);
           saved = await samePdfBytes(file,stored);

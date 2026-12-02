@@ -6,6 +6,7 @@ import { serverInput } from './metrics.js';
 import {makeReportSource,reportSourceStatus} from './report-source.js';
 import {atomicCapture,assertSameAtomicCapture} from './atomic-workspace.js';
 import {reportObjectFingerprint,guardedReportWrite,withReportLock} from './report-publication.js';
+import {readPublicationState,captureManagedBaseline,publishManagedReport,readManagedReport} from './managed-report.js';
 
 export function reportTrades(workspace, scope, cycleId, start, end) {
   return workspace.trades.filter(trade => {
@@ -90,13 +91,17 @@ const reportPath = (userId, cycleId, revision) => {
 
 export async function captureCycleReportVersion(userId,cycleId,revision){
  await assertReportRevision(cycleId,revision);
+ const managed=await readPublicationState(client,cycleId);
+ if(managed){if(managed.epoch!==revision)throw Error('周期删除状态已变化，请刷新。');return {mode:'managed',...(await captureManagedBaseline(client,userId,cycleId,managed))};}
  const fingerprint=await reportObjectFingerprint(await reportBucket().download(reportPath(userId,cycleId,revision)));
  await assertReportRevision(cycleId,revision);
- return fingerprint;
+ return {mode:'legacy',fingerprint};
 }
-export async function saveCycleReport(userId,cycleId,file,revision,baseline,verify){
- return withReportLock(userId,cycleId,()=>guardedReportWrite({baseline,file,
-  readVersion:()=>captureCycleReportVersion(userId,cycleId,revision),
+export async function saveCycleReport(userId,cycleId,file,revision,baseline,verify,fingerprint){
+ if(baseline?.mode==='managed')return withReportLock(userId,cycleId,()=>publishManagedReport({client,owner:userId,cycleId,file,baseline,fingerprint,verify}));
+ if(baseline?.mode!=='legacy')throw Error('无法确认报告保存模式。');
+ return withReportLock(userId,cycleId,()=>guardedReportWrite({baseline:baseline.fingerprint,file,
+  readVersion:async()=>{const current=await captureCycleReportVersion(userId,cycleId,revision);if(current.mode!=='legacy')throw Error('报告接口已更新，请重新生成。');return current.fingerprint;},
   verify,
   write:async({upsert})=>{
    await assertReportRevision(cycleId,revision);
@@ -109,8 +114,11 @@ export async function saveCycleReport(userId,cycleId,file,revision,baseline,veri
 export async function readCycleReport(userId,cycleId,revision){
   const target=revision??await cycleReportRevision(cycleId);
   await assertReportRevision(cycleId,target);
+  const managed=await readPublicationState(client,cycleId);
+  if(managed){if(managed.epoch!==target)throw Error('周期删除状态已变化，请刷新。');return readManagedReport(client,userId,cycleId,managed);}
   const file=unwrap(await reportBucket().download(reportPath(userId,cycleId,target)));
   await assertReportRevision(cycleId,target);
+  if(await readPublicationState(client,cycleId))throw Error('报告接口已更新，请重新载入。');
   return file;
 }
 

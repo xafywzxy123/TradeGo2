@@ -35,7 +35,7 @@ const hostedHold=!(isolated&&localUrl);
 const disabledHandler=()=>new Response(JSON.stringify({error:'disabled'}),{status:503,headers:{'content-type':'application/json','cache-control':'no-store'}});
 // Phase 44.9.9.15 candidate: health route cannot create an admin client.
 const probe=createHealthProbe({enabled:isolated&&localUrl&&flag('TRADEGO_HEALTH_PROBE_ENABLED'),schedulerToken:token,probeToken:Deno.env.get('TRADEGO_HEALTH_PROBE_TOKEN')??''});
-const maintenance=hostedHold?disabledHandler:createMaintenanceHandler({token,serviceKeys,enabled,cleanup:flag('TRADEGO_CLEANUP_WORKER_ENABLED'),mail:flag('TRADEGO_SECURITY_MAIL_ENABLED'),
+const maintenance=hostedHold?disabledHandler:createMaintenanceHandler({token,serviceKeys,enabled,cleanup:flag('TRADEGO_CLEANUP_WORKER_ENABLED'),reportGc:flag('TRADEGO_REPORT_GC_ENABLED'),mail:flag('TRADEGO_SECURITY_MAIL_ENABLED'),
  makeAdmin:()=>createClient(url,secret,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}}),
  sendMail});
 Deno.serve(req=>new URL(req.url).pathname.endsWith('/tradego-maintenance/health')?probe(req):maintenance(req));

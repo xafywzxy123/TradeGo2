@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {randomUUID,randomBytes} from 'node:crypto';
 import {runCleanupPass} from '../workers/trade-cleanup.mjs';
+import {runReportGcPass} from '../functions/_shared/report-gc.mjs';
+import {captureManagedBaseline,publishManagedReport,readManagedReport,readPublicationState} from '../../web/src/managed-report.js';
 export async function verifyAtomicReportPublication({admin,make,key,ok,login,fixtures,clients,other,anon}){
  assert.equal(process.env.TRADEGO_ISOLATED_REPLAY,'1');
  const f={email:'tg-publication-'+randomUUID()+'@example.invalid',password:randomBytes(32).toString('hex')+'Aa1!'};
@@ -47,9 +49,19 @@ export async function verifyAtomicReportPublication({admin,make,key,ok,login,fix
  const garbage=ok(await admin.rpc('retired_report_objects'),'garbage manifest');
  assert(garbage.includes(basePath+legacy.filename)&&garbage.includes(basePath+current.filename)&&garbage.includes(basePath+loser.filename));
  assert(!garbage.includes(basePath+next.filename));
- ok(await admin.storage.from('trade-reports').remove(garbage.filter(p=>p.startsWith(basePath))),'retired GC');
+ const gcResult=await runReportGcPass(admin);assert(gcResult.processed>=3);
+ assert((await admin.storage.from('trade-reports').download(basePath+loser.filename)).error);
  assert.equal(await ok(await bucketB.download(basePath+next.filename),'latest preserved').text(),await newFile.text());
  // A pending generation must not survive actual permanent trade cleanup.
+ const baseline=await captureManagedBaseline(a,f.id,id,await readPublicationState(a,id));
+ const local=bytes('client publication');let commitCalls=0;
+ const lost={storage:a.storage,rpc:async(name,args)=>{const result=await a.rpc(name,args);if(name==='commit_my_report_publication'&&!result.error){commitCalls++;throw Error('lost acknowledgement');}return result;}};
+ const published=await publishManagedReport({client:lost,owner:f.id,cycleId:id,file:local,baseline,fingerprint:'b'.repeat(64),verify:async()=>{}});
+ assert.equal(commitCalls,1);assert.equal(await (await readManagedReport(b,f.id,id,published)).text(),await local.text());
+ await assert.rejects(()=>publishManagedReport({client:b,owner:f.id,cycleId:id,file:bytes('stale'),baseline,fingerprint:'c'.repeat(64),verify:async()=>{}}),/另一设备/);
+ await runReportGcPass(admin);
+ assert((await admin.storage.from('trade-reports').download(basePath+next.filename)).error);
+ assert.equal(await (await readManagedReport(b,f.id,id,published)).text(),await local.text());
  const pending=await reserve(a,await state(a));ok(await upload(bucketA,pending.filename,bytes('pending')),'pending');
  const trade=randomUUID();
  ok(await a.rpc('save_trade_with_strategies',{p_trade_id:trade,p_expected_version:null,p_expected_strategy_ids:[],p_payload:{account_id:account.id,cycle_id:id,symbol_code:'XAUUSD',direction:'long',final_net_pnl:1},p_strategy_ids:[]}),'trade');
@@ -60,7 +72,7 @@ export async function verifyAtomicReportPublication({admin,make,key,ok,login,fix
  assert((await commit(a,pending,bytes('pending'))).error,'commit while cleaning');
  await runCleanupPass(admin);
  assert.equal(ok(await a.rpc('my_trade_cleanup_status'),'completed').jobs.find(j=>j.trade_id===trade).state,'completed');
- assert((await admin.storage.from('trade-reports').download(basePath+next.filename)).error);
+ assert((await admin.storage.from('trade-reports').download(basePath+published.filename)).error);
  assert((await commit(a,pending,bytes('pending'))).error,'old epoch commit accepted');
  const fresh=await state(a);assert.notEqual(fresh.epoch,current.epoch);assert.equal(fresh.generation,null);
  const final=await reserve(a,fresh),finalFile=bytes('new epoch');ok(await upload(bucketA,final.filename,finalFile),'fresh stage');
@@ -68,5 +80,5 @@ export async function verifyAtomicReportPublication({admin,make,key,ok,login,fix
  assert(!residue.report_paths.includes(basePath+final.filename));
  ok(await commit(a,final,finalFile),'new epoch publish');
  assert(!ok(await admin.rpc('completed_cleanup_residue',{p_trade_id:trade}),'latest protected').report_paths.includes(basePath+final.filename));
- console.log('PASS: real two-session publication CAS, immutable staging, legacy fence, retired GC, cleanup epoch and residue protection');
+ console.log('PASS: real two-session publication CAS, immutable staging, legacy fence, retired GC, client lost-ack recovery, cleanup epoch and residue protection');
 }

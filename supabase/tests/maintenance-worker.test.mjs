@@ -71,3 +71,14 @@ test('health-only probe fails closed, requires two independent credentials, retu
  assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'no-store');
  assert.deepEqual(await response.json(),{ok:true,mode:'health-only',cleanup:false,mail:false});
 });
+
+import {runReportGcPass} from '../functions/_shared/report-gc.mjs';
+test('report GC only deletes exact terminal PDF paths, verifies and exposes aggregate only',async()=>{
+ const p='00000000-0000-4000-8000-000000000001/00000000-0000-4000-8000-000000000002/report-pub-00000000-0000-4000-8000-000000000003.pdf';
+ let pending=[p],removed=0;
+ const admin={rpc:async()=>({data:pending}),storage:{from:bucket=>{assert.equal(bucket,'trade-reports');return {remove:async(paths)=>{assert.deepEqual(paths,[p]);removed++;pending=[];return {data:[]};}};}}};
+ assert.deepEqual(await runReportGcPass(admin),{processed:1,remainingInNextBatch:0});assert.equal(removed,1);
+ pending=['unsafe/path'];await assert.rejects(()=>runReportGcPass(admin),/Invalid/);assert.equal(removed,1);
+ const handler=createMaintenanceHandler({token,enabled:true,reportGc:true,makeAdmin:()=>({...admin,rpc:async()=>({data:[]})})});
+ assert.deepEqual(await (await handler(request())).json(),{ok:true,reportGc:{processed:0,remainingInNextBatch:0}});
+});

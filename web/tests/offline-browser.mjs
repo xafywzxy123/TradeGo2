@@ -3,7 +3,7 @@ import { chromium } from 'playwright';
 import { readFile, readdir, rename, mkdir, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { PDFDocument } from 'pdf-lib';
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 
 const user = { id:'00000000-0000-4000-8000-000000000901', email:'offline@example.invalid', aud:'authenticated', app_metadata:{}, user_metadata:{} };
 const account = { id:'test-account', name:'主账户', initial_capital:100, version:1 };
@@ -33,6 +33,8 @@ let failQueuedImageMetadata=false;
 let reportRevision='report.pdf';
 let onReportStopRead=null;
 let replaceReportOnStopRead=null;
+let managedReport=false,managedGeneration=null,managedReservations=new Map(),managedCommitCount=0,loseManagedAck=false;
+const managedState=()=>({epoch:reportRevision,generation:managedGeneration,filename:managedGeneration?'report-pub-'+managedGeneration+'.pdf':reportRevision});
 let atomicEnabled=false,atomicReads=0,atomicDetailReads=0,legacyDetailReads=0;
 let afterAtomicDetailRead=null;
 let cleanupEnabled=false, cleanupJobs=[];
@@ -134,6 +136,20 @@ try {
       return route.fulfill({status:404,json:{message:'Fixture image not found'}});
     }
     if(url.pathname.endsWith('/rpc/my_cycle_report_revision'))return send(reportRevision);
+    if(url.pathname.endsWith('/rpc/my_report_publication_state'))return managedReport?send(managedState()):route.fulfill({status:404,json:{code:'PGRST202',message:'Could not find public.my_report_publication_state'}});
+    if(url.pathname.endsWith('/rpc/reserve_my_report_publication')){
+      const args=request.postDataJSON();assert(managedReport);assert.equal(args.p_epoch,reportRevision);assert.equal(args.p_base,managedGeneration);
+      const id=randomUUID(),filename='report-pub-'+id+'.pdf';managedReservations.set(id,{base:managedGeneration,filename});return send({id,filename});
+    }
+    if(url.pathname.endsWith('/rpc/commit_my_report_publication')){
+      const {p_id,p_size}=request.postDataJSON(),reservation=managedReservations.get(p_id);
+      assert(reservation&&reservation.base===managedGeneration);
+      const key=user.id+'/'+cycle.id+'/'+reservation.filename;assert(reportObjects.has(key));
+      assert.equal(reportObjects.get(key).length,p_size);
+      managedGeneration=p_id;managedCommitCount++;
+      if(loseManagedAck){loseManagedAck=false;return route.abort('failed');}
+      return send(managedState());
+    }
     if(url.pathname.endsWith('/rpc/my_trade_cleanup_status'))return send({enabled:cleanupEnabled,jobs:cleanupJobs});
     if(url.pathname.endsWith('/rpc/preview_trade_image_cleanup')){
       const args=request.postDataJSON();return send({trade_id:args.p_trade_id,version:args.p_expected_version,linked_count:2,object_count:2,orphan_count:0,missing_count:0,blocked_count:0,execute_enabled:false});
@@ -857,6 +873,15 @@ try {
   assert.equal((incompleteText.match(/不完整报告·缺失1张截图/g)||[]).length,incompleteDoc.getPageCount());
   assert.equal(reportWrites.length,writesBefore,'incomplete PDF must never replace cloud report');
   unavailableReportImage=null;
+  managedReport=true;loseManagedAck=true;
+  for(const check of await reportForm.locator('[name=stages]').all())await check.uncheck();
+  const managedPdf=await download();
+  await reportForm.getByText('已更新本周期最新 PDF。',{exact:true}).waitFor();
+  assert.equal(managedCommitCount,1);assert.equal(reportWrites.at(-1),user.id+'/'+cycle.id+'/'+managedState().filename);
+  assert.deepEqual(reportObjects.get(reportWrites.at(-1)),managedPdf.bytes);
+  await page.getByRole('button',{name:'载入云端最新 PDF'}).click();
+  await reportForm.getByText('已载入本周期最新 PDF。',{exact:true}).waitFor();
+  console.log('PASS: actual browser managed PDF upload and lost commit acknowledgement recovery');
   console.log('PASS: 14 actual embedded images across four stages; missing file identifies incomplete PDF on every page and preserves latest cloud report');
   assert.equal(cleanupLockRequests,0,'no cleanup requests while HOLD');
   assert.deepEqual(forbiddenRequests,[],'no direct hard delete, mail dispatch or maintenance invocation');

@@ -129,7 +129,7 @@ BEGIN
 END $$;
 -- Service-only garbage collection manifest; never mutate storage.objects via SQL.
 CREATE FUNCTION tradego_session_api.retired_report_objects() RETURNS jsonb
-LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $$
 DECLARE c record; result jsonb;
 BEGIN
  -- Never select a merely expired pending file for deletion. Fence expiration
@@ -137,7 +137,7 @@ BEGIN
  -- can contain only terminal generations that can never become current.
  FOR c IN SELECT x.id FROM public.trading_cycles x
  WHERE EXISTS(SELECT 1 FROM tradego_session_api.report_publications p WHERE p.cycle_id=x.id AND p.state='pending' AND p.expires_at<=clock_timestamp())
- ORDER BY x.id FOR UPDATE OF x SKIP LOCKED LOOP
+ ORDER BY x.id LIMIT 20 FOR UPDATE OF x SKIP LOCKED LOOP
   UPDATE tradego_session_api.report_publications SET state='retired'
   WHERE cycle_id=c.id AND state='pending' AND expires_at<=clock_timestamp();
  END LOOP;
@@ -147,9 +147,10 @@ BEGIN
  UNION
  SELECT o.name FROM storage.objects o JOIN tradego_session_api.report_publications p ON o.name=p.user_id::text||'/'||p.cycle_id::text||'/'||p.epoch
  WHERE o.bucket_id='trade-reports' AND p.state='published'
+ ORDER BY name LIMIT 100
  ) q;
  RETURN result;
-END $;
+END $$;
 CREATE FUNCTION public.retired_report_objects() RETURNS jsonb
 LANGUAGE sql VOLATILE SECURITY INVOKER SET search_path='' RETURN tradego_session_api.retired_report_objects();
 REVOKE ALL ON FUNCTION tradego_session_api.retired_report_objects(),public.retired_report_objects() FROM PUBLIC,anon,authenticated,service_role;
