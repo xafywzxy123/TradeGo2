@@ -39,7 +39,7 @@ jobs:
           python3 - <<'PY'
           import secrets
           from pathlib import Path
-          Path('supabase/functions/.env').write_text('TRADEGO_SCHEDULER_TOKEN='+secrets.token_hex(32)+'\nTRADEGO_ISOLATED_EDGE=true\nTRADEGO_MAINTENANCE_ENABLED=true\nTRADEGO_CLEANUP_WORKER_ENABLED=true\nTRADEGO_SECURITY_MAIL_ENABLED=false\n')
+          Path('supabase/functions/.env').write_text('TRADEGO_SCHEDULER_TOKEN='+secrets.token_hex(32)+'\nTRADEGO_HEALTH_PROBE_TOKEN='+secrets.token_hex(32)+'\nTRADEGO_HEALTH_PROBE_ENABLED=true\nTRADEGO_ISOLATED_EDGE=true\nTRADEGO_MAINTENANCE_ENABLED=true\nTRADEGO_CLEANUP_WORKER_ENABLED=true\nTRADEGO_SECURITY_MAIL_ENABLED=false\n')
           PY
           python3 - <<'PY'
           from pathlib import Path

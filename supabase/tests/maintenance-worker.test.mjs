@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createMaintenanceHandler} from '../workers/maintenance-handler.mjs';
 import {runSecurityMailPass} from '../workers/security-mail.mjs';
+import {createHealthProbe} from '../functions/_shared/health-probe.mjs';
 const token='x'.repeat(48),event='00000000-0000-4000-8000-000000000001';
 const request=(secret=token,method='POST')=>new Request('http://localhost/maintenance',{method,headers:{'x-tradego-scheduler-token':secret}});
 test('method, token, default disabled and missing mail config fail before admin creation',async()=>{
@@ -54,4 +55,19 @@ test('Edge gateway credentials alone are insufficient; both service key and sche
  assert.equal((await handler(req(token,serviceKey))).status,200);
  assert.equal(calls,1);
  assert.equal((await createMaintenanceHandler({token,serviceKeys:[],enabled:true,makeAdmin:()=>{throw Error('must not run');}})(req(token,serviceKey))).status,401);
+});
+
+test('health-only probe fails closed, requires two independent credentials, returns no business data',async()=>{
+ const a='a'.repeat(64),b='b'.repeat(64);
+ const req=(x,y,method='POST')=>new Request('http://localhost/health',{method,headers:{'x-tradego-scheduler-token':x,'x-tradego-probe-token':y}});
+ const disabled=createHealthProbe({schedulerToken:a,probeToken:b});
+ assert.equal((await disabled(req(a,b))).status,503);
+ assert.equal((await createHealthProbe({enabled:true,schedulerToken:a,probeToken:a})(req(a,a))).status,503);
+ const handler=createHealthProbe({enabled:true,schedulerToken:a,probeToken:b});
+ assert.equal((await handler(req(a,'wrong'))).status,401);
+ assert.equal((await handler(req('wrong',b))).status,401);
+ assert.equal((await handler(req(a,b,'GET'))).status,405);
+ const response=await handler(req(a,b));
+ assert.equal(response.status,200);assert.equal(response.headers.get('cache-control'),'no-store');
+ assert.deepEqual(await response.json(),{ok:true,mode:'health-only',cleanup:false,mail:false});
 });

@@ -2,6 +2,7 @@
 // npm dependency matches the frontend lockfile version.
 import {createClient} from 'npm:@supabase/supabase-js@2.120.0';
 import {createMaintenanceHandler} from '../_shared/maintenance-handler.mjs';
+import {createHealthProbe} from '../_shared/health-probe.mjs';
 const project='https://bdzujkqrlfaafpqapwbo.supabase.co';
 const flag=(name:string)=>Deno.env.get(name)==='true';
 const url=Deno.env.get('SUPABASE_URL')??'';
@@ -32,6 +33,9 @@ const enabled=flag('TRADEGO_MAINTENANCE_ENABLED')&&targetAllowed&&serviceKeys.le
 // Only the explicitly isolated local stack can exercise maintenance.
 const hostedHold=!(isolated&&localUrl);
 const disabledHandler=()=>new Response(JSON.stringify({error:'disabled'}),{status:503,headers:{'content-type':'application/json','cache-control':'no-store'}});
-Deno.serve(hostedHold?disabledHandler:createMaintenanceHandler({token,serviceKeys,enabled,cleanup:flag('TRADEGO_CLEANUP_WORKER_ENABLED'),mail:flag('TRADEGO_SECURITY_MAIL_ENABLED'),
+// Phase 44.9.9.15 candidate: health route cannot create an admin client.
+const probe=createHealthProbe({enabled:isolated&&localUrl&&flag('TRADEGO_HEALTH_PROBE_ENABLED'),schedulerToken:token,probeToken:Deno.env.get('TRADEGO_HEALTH_PROBE_TOKEN')??''});
+const maintenance=hostedHold?disabledHandler:createMaintenanceHandler({token,serviceKeys,enabled,cleanup:flag('TRADEGO_CLEANUP_WORKER_ENABLED'),mail:flag('TRADEGO_SECURITY_MAIL_ENABLED'),
  makeAdmin:()=>createClient(url,secret,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}}),
- sendMail}));
+ sendMail});
+Deno.serve(req=>new URL(req.url).pathname.endsWith('/tradego-maintenance/health')?probe(req):maintenance(req));
