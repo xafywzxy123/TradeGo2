@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { readFile, readdir, rename } from 'node:fs/promises';
+import { readFile, readdir, rename, mkdir } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { PDFDocument } from 'pdf-lib';
 
@@ -254,7 +254,33 @@ try {
   cloud.set(removed.id,removed);
   await page.getByRole('button',{name:'刷新',exact:true}).click();
   await page.getByRole('cell',{name:'-$5.00',exact:true}).waitFor();
+  await mkdir('ui-screenshots',{recursive:true});
+  await page.getByRole('button',{name:'首页',exact:true}).click();
+  await page.locator('.capital-hero').waitFor();
+  assert.equal(await page.locator('.core-metrics .metric').count(),4);
+  await page.screenshot({path:'ui-screenshots/mobile-dashboard.png',fullPage:true});
+  await page.getByRole('button',{name:'交易记录',exact:true}).first().click();
+  assert.equal(await page.locator('.trade-table .trade-row').count(),3);
+  await page.screenshot({path:'ui-screenshots/mobile-trades.png',fullPage:true});
+  await page.locator('[data-trade-symbol="XAUUSD"]').click();
+  assert.ok(await page.locator('.trade-table .trade-row').count()>0);
+  await page.locator('[data-trade-symbol=""]').click();
+  await page.getByRole('button',{name:'分析',exact:true}).click();
+  await page.locator('.analysis-details').waitFor();
+  await page.screenshot({path:'ui-screenshots/mobile-analytics.png',fullPage:true});
+  for(const width of [320,390,820,1280]){
+    await page.setViewportSize({width,height:844});
+    await page.getByRole('button',{name:'首页',exact:true}).click();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'dashboard overflow at '+width);
+    if(width===1280)await page.screenshot({path:'ui-screenshots/desktop-dashboard.png',fullPage:true});
+    await page.getByRole('button',{name:'交易记录',exact:true}).first().click();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'trades overflow at '+width);
+    if(width===1280)await page.screenshot({path:'ui-screenshots/desktop-trades.png',fullPage:true});
+  }
+  await page.setViewportSize({width:390,height:844});
+  await page.getByRole('button',{name:'更多',exact:true}).click();
   await page.getByRole('button',{name:'导出报告',exact:true}).click();
+  console.log('PASS: responsive restored UI navigation, dashboard, trade filters, analytics, 320/390/820/1280 layouts');
   const reportForm = page.locator('#report-form');
   assert.equal(await reportForm.locator('[name=format]').count(),0,'only PDF reports are supported');
   assert.ok(await reportForm.locator('#report-images').isVisible(),'PDF screenshot options are visible');

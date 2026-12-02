@@ -1,0 +1,62 @@
+name: TradeGo 2.0 UI review (no deployment)
+
+on:
+  push:
+    branches: [feature/ui-44.9.1]
+    paths: ['web/**', '.github/workflows/tradego2-ui-review.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: tradego2-ui-review-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: node --test tests/offline.test.mjs
+      - run: npm run build
+      - run: node scripts/check-pwa.mjs
+      - name: Install browser test runner
+        run: |
+          npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.57.0
+          npx playwright install --with-deps chromium
+          command -v pdftotext >/dev/null || (sudo apt-get update && sudo apt-get install -y poppler-utils)
+      - name: Test offline browser flow
+        run: |
+          node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4173 --strictPort &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true' EXIT
+          for attempt in {1..10}; do
+            if curl -fsS http://127.0.0.1:4173/ >/dev/null 2>&1; then break; fi
+            sleep 1
+          done
+          node tests/auth-recovery-browser.mjs
+          node tests/offline-browser.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tradego2-ui-build
+          path: web/dist/
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tradego2-ui-screenshots
+          path: web/ui-screenshots/
+          if-no-files-found: warn
+          retention-days: 7
