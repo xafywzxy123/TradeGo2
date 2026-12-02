@@ -51,7 +51,11 @@ try {
       }
       return send(user);
     }
-    if(url.pathname.endsWith('/rpc/list_my_login_sessions'))return send([{device_label:'Android browser',created_at:'2026-12-01T01:00:00Z',last_refreshed_at:'2026-12-01T02:00:00Z',is_current:true}]);
+    if(url.pathname.endsWith('/rpc/current_tradego_session_allowed'))return send(true);
+    if(url.pathname.endsWith('/rpc/list_my_login_sessions'))return send([{device_label:'Android browser',created_at:'2026-12-01T01:00:00Z',last_refreshed_at:'2026-12-01T02:00:00Z',is_current:true,session_id:'00000000-0000-4000-8000-000000000010'},{device_label:'Tablet browser',created_at:'2026-12-01T01:00:00Z',last_refreshed_at:'2026-12-01T02:00:00Z',is_current:false,session_id:'00000000-0000-4000-8000-000000000011'}]);
+    if(url.pathname.endsWith('/rpc/revoke_my_other_tradego_session')){
+      assert.equal(request.postDataJSON().p_session_id,'00000000-0000-4000-8000-000000000011');return send(true);
+    }
     if (url.pathname.endsWith('/logout')) {
       assert.ok(['local','others'].includes(url.searchParams.get('scope')));
       return route.fulfill({status:204,body:''});
@@ -391,7 +395,9 @@ try {
   await page.screenshot({path:'ui-screenshots/mobile-settings.png',fullPage:true});
   await page.locator('#settings-sessions').click();
   await page.getByRole('heading',{name:'Android browser · 当前会话'}).waitFor();
-  await page.getByRole('button',{name:'关闭',exact:true}).click();
+  await page.getByRole('button',{name:'退出此会话',exact:true}).click();
+  await page.getByRole('button',{name:'确认退出此会话',exact:true}).click();
+  await page.getByText('已撤销此会话的 TradeGo 云端访问。',{exact:true}).waitFor();
   await page.locator('#settings-email').click();
   await page.getByLabel('新邮箱',{exact:true}).fill('new-test@example.invalid');
   await page.getByLabel('确认新邮箱').fill('wrong@example.invalid');

@@ -159,6 +159,15 @@ async function refresh() {
   if (!userId || recovering()) return;
   const store = storeFor(userId);
   if (navigator.onLine) {
+    // Only explicit server denial logs this session out. Network/older API failure
+    // does not delete offline queues; RLS is the security boundary.
+    const gate=await client.rpc('current_tradego_session_allowed');
+    if(version!==loadVersion||state.user?.id!==userId)return;
+    if(!gate.error&&gate.data===false){
+      await client.auth.signOut({scope:'local'});
+      store.clearSnapshot();
+      return;
+    }
     const failures = await syncFor(userId);
     if (version !== loadVersion || state.user?.id !== userId) return;
     syncErrors = failures;
@@ -419,11 +428,31 @@ function render() {
     try{
       const rows=unwrap(await client.rpc('list_my_login_sessions'));
       if(state.user?.id!==owner||!dialog.open||dialog.querySelector('#dialog-title')?.textContent!=='登录会话')return;
-      const body='<p class="muted">按浏览器登录会话列出，并非物理设备清单。最近活动为服务器刷新记录；退出后旧访问令牌可能在有效期内继续使用。</p>'+ (rows.length?rows.map(row=>'<section class="editor-section"><h3>'+html(row.device_label||'未知浏览器')+(row.is_current?' · 当前会话':'')+'</h3><p>登录：'+dateText(row.created_at)+' · UTC+2</p><p>最近刷新：'+dateText(row.last_refreshed_at)+' · UTC+2</p></section>').join(''):'<p>未查询到会话。</p>');
+      const body='<p class="muted">按浏览器登录会话列出，并非物理设备清单。最近活动为服务器刷新记录；退出后旧访问令牌可能在有效期内继续使用。</p>'+ (rows.length?rows.map(row=>'<section class="editor-section"><h3>'+html(row.device_label||'未知浏览器')+(row.is_current?' · 当前会话':'')+'</h3><p>登录：'+dateText(row.created_at)+' · UTC+2</p><p>最近刷新：'+dateText(row.last_refreshed_at)+' · UTC+2</p>'+(!row.is_current&&row.session_id?'<button type="button" data-revoke-session="'+html(row.session_id)+'">退出此会话</button>':'')+'</section>').join(''):'<p>未查询到会话。</p>');
       openEditor('登录会话',body,null,null);
+      dialog.querySelectorAll('[data-revoke-session]').forEach(button=>button.onclick=()=>{
+        const sessionId=button.dataset.revokeSession;
+        openEditor('退出指定会话','<p>将阻止此会话继续访问 TradeGo 云端业务数据；该设备下次联网检查时会退出。已下载文件及之前签发的临时链接无法远程擦除。其他会话不受影响。请先确保目标设备已同步。</p>','确认退出此会话',async()=>{
+          if(state.user?.id!==owner||!navigator.onLine||offlineMode)throw Error('请保持当前账户联网。');
+          const revoked=unwrap(await client.rpc('revoke_my_other_tradego_session',{p_session_id:sessionId}));
+          if(revoked!==true)throw Error('未确认撤销结果。');
+        },undefined,undefined,undefined,()=>notice(root.querySelector('main'),'已撤销此会话的 TradeGo 云端访问。'),false);
+      });
     }catch(e){
       if(state.user?.id===owner&&dialog.open&&dialog.querySelector('#dialog-title')?.textContent==='登录会话')openEditor('登录会话','<p>会话列表暂不可用，请联网重试。当前版本未安装安全接口时无法读取。</p>',null,null);
     }
+  });
+  bind('#settings-security-mail',async()=>{
+    const owner=state.user.id;
+    try{
+      const row=unwrap(await client.from('user_settings').select('optional_security_email').eq('user_id',owner).single());
+      if(state.user?.id!==owner)return;
+      openEditor('可选安全邮件偏好','<p>仅保存 TradeGo 可选安全提醒偏好，邮件发送服务尚未接入。登录验证、邮箱验证、密码重置等必要认证邮件不受此偏好控制。</p><label class="check"><input type="checkbox" name="enabled" '+(row.optional_security_email?'checked':'')+'>接收可选安全邮件</label>','保存偏好',async form=>{
+        if(state.user?.id!==owner||offlineMode||!navigator.onLine)throw Error('请保持当前账户联网。');
+        const saved=unwrap(await client.from('user_settings').update({optional_security_email:form.has('enabled')}).eq('user_id',owner).select('optional_security_email').single());
+        if(saved.optional_security_email!==form.has('enabled'))throw Error('未确认保存结果。');
+      },undefined,undefined,undefined,()=>notice(root.querySelector('main'),'偏好已保存；邮件发送尚未接入。'),false);
+    }catch(e){notice(root.querySelector('main'),'偏好接口尚未安装或暂不可用。',true);}
   });
   bind('#settings-password',()=>{
     openEditor('重置密码',`<p>将向当前账户邮箱 ${html(state.user.email)} 发送密码重置链接。请在邮件中完成验证。</p>`,'发送重置邮件',async()=>{
@@ -685,7 +714,7 @@ function renderSettings(account,entries){
  '<section class="card settings-section"><h2>显示设置</h2>'+settingsRow('主题','深色 · 固定')+settingsRow('语言','简体中文 · 固定')+settingsRow('结算货币','USD · 固定')+'</section>'+
  '<section class="card settings-section"><h2>交易设置</h2>'+settingsRow('交易品种','XAUUSD / BTCUSD / ETHUSD')+settingsRow('交易时间','MT5 UTC+2 · 固定')+settingsRow('交易周期','不限笔数 · 手动封存',link('funds','管理周期'))+'</section>'+
  '<section class="card settings-section"><h2>数据管理</h2>'+settingsRow('云端同步',sync,'<button id="settings-refresh">刷新同步</button>')+settingsRow('本地已同步快照','手动清理；不删除待同步交易或应用文件','<button id="settings-clear-cache" '+(entries.length?'disabled':'')+'>清理缓存</button>')+settingsRow('交易回收站','已删除交易可在未封存周期恢复',link('recycle','查看'))+settingsRow('PDF 交易报告','仅保留 PDF',link('reports','数据中心'))+'</section>'+
- '<section class="card settings-section"><h2>安全设置</h2>'+settingsRow('密码管理','通过验证邮件重置','<button id="settings-password">重置密码</button>')+settingsRow('登录会话','仅显示本账户的登录会话','<button id="settings-sessions">查看会话</button>')+settingsRow('其他设备','撤销其他会话刷新令牌，保留本设备','<button id="settings-other-sessions">退出其他设备</button>')+settingsRow('当前设备','退出仅结束本设备会话，不影响其他设备','<button id="settings-signout">退出登录</button>')+'</section>'+
+ '<section class="card settings-section"><h2>安全设置</h2>'+settingsRow('可选安全邮件','偏好存储；邮件发送尚未接入','<button id="settings-security-mail">管理偏好</button>')+settingsRow('密码管理','通过验证邮件重置','<button id="settings-password">重置密码</button>')+settingsRow('登录会话','仅显示本账户的登录会话','<button id="settings-sessions">查看会话</button>')+settingsRow('其他设备','撤销其他会话刷新令牌，保留本设备','<button id="settings-other-sessions">退出其他设备</button>')+settingsRow('当前设备','退出仅结束本设备会话，不影响其他设备','<button id="settings-signout">退出登录</button>')+'</section>'+
  '<section class="card settings-section"><h2>应用信息</h2>'+settingsRow('应用版本','TradeGo 2.0')+settingsRow('应用更新','保留待同步交易，不需要清除浏览器数据','<button id="settings-update">检查更新</button>')+settingsRow('安装方式','浏览器菜单添加至主屏幕；支持时可直接安装')+'<div class="settings-install">'+pwaControls+'</div></section></div>';
 }
 function renderRecycle(rows,cycles,total,canRestore){

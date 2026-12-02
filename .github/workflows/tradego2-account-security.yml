@@ -38,6 +38,15 @@ jobs:
           s = p.read_text()
           s, n = re.subn(r'(?m)^major_version\s*=\s*\d+', 'major_version = 17', s, count=1)
           assert n == 1, 'Missing DB major version'
+          # Require real dual-confirmation mail flow in the isolated stack only.
+          def edit_section(match):
+              section=match.group(0)
+              for key in ('enable_confirmations','double_confirm_changes'):
+                  section,n=re.subn(r'(?m)^'+key+r'\s*=\s*(true|false)',key+' = true',section,count=1)
+                  assert n==1, 'Missing local auth.email setting '+key
+              return section
+          s,n=re.subn(r'(?ms)^\[auth\.email\]\s*\n.*?(?=^\[|\Z)',edit_section,s,count=1)
+          assert n==1, 'Missing auth.email section'
           p.write_text(s)
           PY
           supabase config validate --help
