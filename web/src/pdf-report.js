@@ -35,7 +35,10 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
   if (!response.ok) throw new Error('无法加载 PDF 中文字体。');
   const pdf = await PDFDocument.create();
   pdf.registerFontkit(fontkit);
-  const font = await pdf.embedFont(await response.arrayBuffer(), {subset:true});
+  // Embed the complete static TrueType font. Some mobile PDF renderers omit
+  // glyphs from fontkit-generated CJK subsets even when text extraction works.
+  // Keeping original glyph IDs avoids the subset mapping compatibility issue.
+  const font = await pdf.embedFont(await response.arrayBuffer(), {subset:false});
   const glyphs = new Set(font.getCharacterSet());
   const clean = value => Array.from(String(value ?? '').replace(/[\r\n\t]/g,' '),c =>
     glyphs.has(c.codePointAt(0)) ? c : '?').join('');

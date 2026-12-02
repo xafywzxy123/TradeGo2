@@ -276,6 +276,9 @@ try {
   const firstPdf = await download();
   const pdf = await PDFDocument.load(firstPdf.bytes);
   assert.ok(pdf.getPageCount()>0);
+  // Text extraction alone missed the Android missing-glyph regression.
+  // Inspect embedded font metadata and rasterize the actual generated report.
+  execFileSync('python3',['tests/check-pdf-render.py',firstPdf.path],{stdio:'inherit'});
   const firstText = pdfText(firstPdf.path);
   assert.ok(firstText.includes('交易3笔·净盈亏$30.00'),'PDF total should count each trade only once');
   assert.ok(firstText.includes(expectedNames));
