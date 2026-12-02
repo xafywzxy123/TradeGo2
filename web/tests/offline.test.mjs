@@ -124,3 +124,13 @@ test('review values preserve false and null and tag counts do not double count',
   assert.equal(r.statuses.find(x=>x.label==='未设置').count,1);
   assert.throws(()=>reviewPayload(new Map([['followed_plan','bad']])));
 });
+
+import { stopTimeline,stopPayload } from '../src/stop-history.js';
+test('stop history chronological display is separate from initial risk',()=>{
+  const rows=[{id:'b',moved_at:'2026-12-01T02:00:00Z',stop_price:2510},{id:'a',moved_at:'2026-12-01T01:00:00Z',stop_price:2505}];
+  assert.deepEqual(stopTimeline(rows,2500).map(x=>[x.previous,x.stop_price]),[[2500,2505],[2505,2510]]);
+  assert.equal(stopTimeline(rows,null)[0].previous,null);
+  assert.equal(rows[0].id,'b');
+  assert.deepEqual(stopPayload('2505','2026-12-01T12:00',' note '),{stop_price:'2505',moved_at:'2026-12-01T10:00:00.000Z',note:'note'});
+  assert.throws(()=>stopPayload('0','2026-12-01T12:00',''));
+});

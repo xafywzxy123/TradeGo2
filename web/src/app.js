@@ -1,11 +1,12 @@
 import './style.css';
+import { stopTimeline, stopPayload } from './stop-history.js';
 import { disciplineFields, reviewTextFields, reviewPayload, reviewStatusLabel, reviewBreakdown } from './review.js';
 import { offlineStore, syncQueuedTrades } from './offline.js';
 import { bindPwaControls, pwaControls } from './install.js';
 import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport } from './reports.js';
 import { calendarDays, groupTrades, shiftMonth, strategyBreakdown, strategyIdsOf, symbolBreakdown, tradeDay, tradeStatistics } from './analytics.js';
 import { imageStage, readImages, signImages, stages, uploadImage, validateImage } from './images.js';
-import { client, readTradeTags, readWorkspace, recoveryLanding, redirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade, writeTradeWithStrategies, writeQueuedTrade } from './data.js';
+import { client, readStopHistory, writeStopHistory, deleteStopHistory, readTradeTags, readWorkspace, recoveryLanding, redirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade, writeTradeWithStrategies, writeQueuedTrade } from './data.js';
 import { cashDelta, curves, money, serverInput, serverTime, summarize } from './metrics.js';
 
 const root = document.querySelector('#app');
@@ -843,6 +844,52 @@ function cycleEditor(previous, account) {
   };
 }
 
+function bindStopHistory(details,trade,active) {
+  const list=details.querySelector('.stop-list');
+  const editor=details.querySelector('.stop-editor');
+  let rows=[], original=null, busy=false;
+  const price=details.querySelector('[data-stop-price]'), time=details.querySelector('[data-stop-time]'), note=details.querySelector('[data-stop-note]');
+  const reset=()=>{
+    original=null;
+    if(editor){price.value='';time.value=serverInput(new Date().toISOString());note.value='';editor.querySelector('[data-stop-save]').textContent='新增止损记录';}
+  };
+  const load=async()=>{
+    rows=await readStopHistory(trade.id);
+    if(!details.isConnected)return;
+    list.innerHTML=rows.length?`<ol class="catalog">${stopTimeline(rows,trade.initial_stop_price).map(row=>`<li><div><strong>${html(row.previous??'未记录')} → ${html(row.stop_price)}</strong><p class="muted">${html(dateText(row.moved_at))} · UTC+2</p>${row.note?`<p>${html(row.note)}</p>`:''}</div>${active?`<div><button type="button" data-stop-edit="${html(row.id)}">编辑</button><button type="button" data-stop-delete="${html(row.id)}">删除</button></div>`:''}</li>`).join('')}</ol>`:'<p class="muted">暂无移动止损历史</p>';
+    list.querySelectorAll('[data-stop-edit]').forEach(b=>b.onclick=()=>{
+      if(busy)return;
+      original=rows.find(r=>r.id===b.dataset.stopEdit);
+      price.value=original.stop_price;time.value=serverInput(original.moved_at);note.value=original.note??'';
+      editor.querySelector('[data-stop-save]').textContent='保存止损修改';
+    });
+    list.querySelectorAll('[data-stop-delete]').forEach(b=>b.onclick=()=>run(async()=>{
+      if(!confirm('确定删除这条止损历史？初始风险和最终止损不受影响。'))return;
+      await deleteStopHistory(rows.find(r=>r.id===b.dataset.stopDelete)); reset();
+    }));
+  };
+  const run=async(action)=>{
+    if(busy)return;
+    busy=true;
+    try{await action();await load();notice(details,'止损历史已更新。');}
+    catch(e){notice(details,e.message||'操作失败，请重试。',true);}
+    finally{busy=false;}
+  };
+  details.ontoggle=async()=>{
+    if(!details.open||busy)return;
+    busy=true;
+    try{await load();notice(details,'');}catch(e){notice(details,e.message||'无法读取止损历史。',true);}finally{busy=false;}
+  };
+  if(editor){
+    reset();
+    editor.querySelector('[data-stop-save]').onclick=()=>run(async()=>{
+      const payload=stopPayload(price.value,time.value,note.value);
+      if(original && time.value===serverInput(original.moved_at))payload.moved_at=original.moved_at;
+      await writeStopHistory(trade.id,payload,original);reset();
+    });
+    editor.querySelector('[data-stop-cancel]').onclick=()=>{if(!busy)reset();};
+  }
+}
 function tradeEditor(trade, recycled = false) {
   const workspace = state.workspace;
   const cycleId = trade?.cycle_id ?? state.cycle;
@@ -878,7 +925,7 @@ function tradeEditor(trade, recycled = false) {
     ${input('final_stop_price','最终止损价','any','min="0.00000001"')}
     ${input('initial_risk_pct','初始风险比例（%）','0.0001','min="0.0001" max="100"')}
     ${input('planned_rr','计划盈亏比','0.0001','min="0.0001"')}
-    </div></details>
+    </div><p class="muted">初始风险金额由你手动填写，R 值由最终净盈亏 ÷ 初始风险计算。最终止损与移动历史独立记录。</p></details>
     <details><summary>交易计划与复盘（选填）</summary>
     ${optionalSelect('review_status','复盘状态',[['','未设置'],['pending','待复盘'],['reviewed','已复盘']])}
     ${reviewTextFields.map(textField).join('')}
@@ -887,6 +934,7 @@ function tradeEditor(trade, recycled = false) {
     ${disciplineFields.map(([key,label])=>optionalSelect(key,label,[['','未记录'],['true','是'],['false','否']])).join('')}
     </div></details>
     </fieldset>
+    ${trade ? `<details id="trade-stops"><summary>移动止损历史</summary><p class="muted">按移动时间排序；前一价格来自初始止损或上一条记录。不会自动修改初始风险、最终止损或 R 值。</p><div class="stop-list"></div>${active?`<div class="stop-editor"><label>移动后止损价格<input type="number" step="any" data-stop-price></label><label>移动时间 · UTC+2<input type="datetime-local" data-stop-time></label><label>移动原因（选填）<textarea maxlength="500" data-stop-note rows="2"></textarea></label><button type="button" data-stop-save>新增止损记录</button><button type="button" data-stop-cancel>清空输入</button></div>`:''}<p role="status"></p></details>`:'<p class="muted">保存交易后可添加移动止损历史。</p>'}
     ${trade ? '<details id="trade-tags"><summary>错误标签</summary><div class="tag-links"></div><p role="status"></p></details><details id="trade-images"><summary>交易截图</summary><div class="images"></div><p role="status"></p></details>' : ''}`, '保存交易', active ? async data => {
       const optional = key => data.get(key) || null;
       const time = key => data.get(key) === serverInput(trade?.[key]) ? trade?.[key] ?? null : serverTime(data.get(key));
@@ -902,10 +950,19 @@ function tradeEditor(trade, recycled = false) {
         initial_stop_price: optional('initial_stop_price'), final_stop_price: optional('final_stop_price'),
         initial_risk_pct: optional('initial_risk_pct'), planned_rr: optional('planned_rr'), ...reviewPayload(data),
       };
+      if(trade){
+        const changed=['initial_stop_price','initial_risk_amount'].filter(k=>{
+          const before=trade[k]==null?null:Number(trade[k]),after=payload[k]==null?null:Number(payload[k]);
+          return before!==after;
+        });
+        if(changed.length && !confirm('你正在主动修正初始止损或初始风险。修改初始风险金额会重新计算 R 值；移动止损请使用独立历史记录。确认修改？'))throw new Error('已取消初始风险修正，交易未保存。');
+      }
       const strategyIds = data.getAll('strategy_ids');
       if (trade) await writeTradeWithStrategies(payload, trade, strategyIds);
       else storeFor(state.user.id).put({ id: crypto.randomUUID(), queuedAt: new Date().toISOString(), payload, strategyIds });
     } : null, trade && active ? () => writeTrade({ deleted_at: new Date().toISOString() }, trade) : undefined);
+  const stops = dialog.querySelector('#trade-stops');
+  if(stops)bindStopHistory(stops,trade,active);
   const tagDetails = dialog.querySelector('#trade-tags');
   if (tagDetails) bindTradeTags(tagDetails, trade, active);
   const imageDetails = dialog.querySelector('#trade-images');

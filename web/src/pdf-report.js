@@ -1,9 +1,10 @@
 import { PDFDocument, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import fontUrl from '@expo-google-fonts/noto-sans-sc/400Regular/NotoSansSC_400Regular.ttf?url';
-import { client, unwrap } from './data.js';
+import { client, unwrap, readStopHistory } from './data.js';
 import { imageStage, readImages, stages } from './images.js';
-import { money } from './metrics.js';
+import { money, serverInput } from './metrics.js';
+import { stopTimeline } from './stop-history.js';
 import { disciplineFields, reviewTextFields, reviewStatusLabel, reviewBreakdown } from './review.js';
 import { strategyBreakdown, symbolBreakdown, tradeStatistics } from './analytics.js';
 
@@ -146,6 +147,12 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
     line('开仓 ' + (row.opened_at ?? '—') + '   平仓 ' + (row.closed_at ?? '—'));
     line('开仓价 ' + (row.open_price ?? '—') + ' · 平仓价 ' + (row.close_price ?? '—') + ' · 仓位 ' + (row.quantity ?? '—') + ' ' + (row.quantity_unit ?? ''));
     line('初始风险 ' + optionalMoney(row.initial_risk_amount) + ' · R ' + (row.r_multiple == null ? '—' : Number(row.r_multiple).toFixed(2)) + ' · 初始止损 ' + (row.initial_stop_price ?? '—'));
+    line('最终止损 '+(row.final_stop_price??'—'));
+    const history=stopTimeline(await readStopHistory(trade.id),trade.initial_stop_price);
+    if(history.length){
+      line('移动止损历史',12);
+      for(const h of history)line(serverInput(h.moved_at).replace('T',' ')+' · '+(h.previous??'未记录')+' → '+h.stop_price+(h.note?' · '+h.note:''),10);
+    }
     if (row.strategy) line('策略：' + row.strategy);
     if (trade.review_status) line('复盘状态：'+reviewStatusLabel(trade.review_status));
     for(const [key,label] of reviewTextFields) if(trade[key]) line(label+'：'+trade[key]);

@@ -107,3 +107,14 @@ export async function writeQueuedTrade(userId, entry) {
   if (existing.data) return;
   throw error;
 }
+
+export function readStopHistory(tradeId) {
+  return list('trade_stop_history',q=>q.eq('trade_id',tradeId).order('moved_at').order('created_at').order('id'));
+}
+export function writeStopHistory(tradeId,payload,original) {
+  return writeVersioned('trade_stop_history',original?payload:{...payload,trade_id:tradeId},original,'这条止损记录');
+}
+export async function deleteStopHistory(original) {
+  const row=unwrap(await client.from('trade_stop_history').delete().eq('id',original.id).eq('version',original.version).select('id').maybeSingle());
+  if(!row) throw new Error('这条止损记录已在其他设备更新，请重新加载。');
+}

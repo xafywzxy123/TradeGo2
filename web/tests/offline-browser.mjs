@@ -21,6 +21,7 @@ const cloud = new Map();
 let insertRequests = 0;
 const reportObjects = new Map();
 const reportWrites = [];
+const stops = new Map();
 
 const browser = await chromium.launch();
 try {
@@ -67,6 +68,20 @@ try {
       if (insertRequests === 1) return route.abort('failed');
       return send({id,version:1});
     }
+    if(url.pathname.endsWith('/trade_stop_history')){
+      const tradeId=url.searchParams.get('trade_id')?.slice(3);
+      const key=url.searchParams.get('id')?.slice(3);
+      if(request.method()==='GET')return send([...stops.values()].filter(row=>!tradeId||row.trade_id===tradeId));
+      if(request.method()==='POST'){
+        const payload=request.postDataJSON();
+        const row={...payload,id:'history-'+(stops.size+1),version:1,created_at:new Date().toISOString()};
+        stops.set(row.id,row);return send(row);
+      }
+      const row=stops.get(key);
+      if(!row)return send(null);
+      if(request.method()==='PATCH'){Object.assign(row,request.postDataJSON());row.version++;return send({id:key});}
+      if(request.method()==='DELETE'){stops.delete(key);return send({id:key});}
+    }
     if (url.pathname.endsWith('/trades')) {
       assert.equal(request.method(),'GET','legacy direct insert is forbidden');
       const key = url.searchParams.get('id')?.slice(3);
@@ -105,7 +120,7 @@ try {
   await page.getByLabel('开仓前情绪').fill('平静');
   await page.getByText('交易纪律（选填）',{exact:true}).click();
   await page.getByLabel('遵守交易计划').selectOption('true');
-  await page.getByLabel('追单',{exact:true}).selectOption('false');
+  await page.locator('select[name=chased]').selectOption('false');
   await page.getByRole('button',{name:'保存交易'}).click();
   await page.getByRole('heading',{name:'待同步交易'}).waitFor();
   assert.equal(cloud.size,0);
@@ -139,6 +154,22 @@ try {
   assert.equal(modern.followed_plan,true);
   assert.equal(modern.chased,false);
   assert.equal(modern.early_exit,null);
+  // Exercise saved trade's independent history without changing the parent.
+  await page.locator('[data-trade="'+modern.id+'"]').click();
+  await page.getByText('移动止损历史',{exact:true}).click();
+  await page.getByText('暂无移动止损历史',{exact:true}).waitFor();
+  await page.locator('[data-stop-price]').fill('2505');
+  await page.locator('[data-stop-time]').fill('2026-12-01T12:00');
+  await page.locator('[data-stop-note]').fill('保护利润');
+  await page.getByRole('button',{name:'新增止损记录'}).click();
+  await page.getByText('止损历史已更新。',{exact:true}).waitFor();
+  assert.equal(stops.size,1);
+  await page.locator('[data-stop-edit]').click();
+  await page.locator('[data-stop-price]').fill('2506');
+  await page.getByRole('button',{name:'保存止损修改'}).click();
+  await page.getByText('未记录 → 2506',{exact:true}).waitFor();
+  assert.equal([...stops.values()][0].stop_price,'2506');
+  await page.getByRole('button',{name:'关闭',exact:true}).click();
   console.log('PASS: offline PWA reload, persisted trade, reconnect and response-loss deduplication');
 
   // Export real browser-generated files, not mocked file bytes. Only the cloud API is mocked.
@@ -195,6 +226,8 @@ try {
   assert.ok(firstText.includes('品种独立统计'));
   assert.ok(firstText.includes('交易复盘分析'));
   assert.ok(firstText.includes('测试交易计划'));
+  assert.ok(firstText.includes('移动止损历史'));
+  assert.ok(firstText.includes('保护利润'));
   assert.ok(firstText.includes('平静'));
   assert.ok(firstText.includes('遵守交易计划：是'));
   assert.ok(firstText.includes('追单：否'));
