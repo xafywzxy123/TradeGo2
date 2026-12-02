@@ -257,6 +257,13 @@ try {
   await mkdir('ui-screenshots',{recursive:true});
   await page.getByRole('button',{name:'首页',exact:true}).click();
   await page.locator('.capital-hero').waitFor();
+  await page.locator('#pnl-chart').waitFor();
+  await page.locator('[data-dash-range="week"]').click();
+  assert.equal(await page.locator('[data-dash-range="week"]').getAttribute('aria-pressed'),'true');
+  await page.locator('#dashboard-day').selectOption('2026-12-01');
+  await page.getByRole('heading',{name:'2026-12-01 当日交易'}).waitFor();
+  await page.locator('#dashboard-day').selectOption('');
+  await page.locator('[data-dash-range="all"]').click();
   assert.equal(await page.locator('.core-metrics .metric').count(),4);
   await page.screenshot({path:'ui-screenshots/mobile-dashboard.png',fullPage:true});
   await page.getByRole('button',{name:'交易记录',exact:true}).first().click();
@@ -272,6 +279,7 @@ try {
     await page.setViewportSize({width,height:844});
     await page.getByRole('button',{name:'首页',exact:true}).click();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'dashboard overflow at '+width);
+    if(width===820)await page.screenshot({path:'ui-screenshots/tablet-dashboard.png',fullPage:true});
     if(width===1280)await page.screenshot({path:'ui-screenshots/desktop-dashboard.png',fullPage:true});
     await page.getByRole('button',{name:'交易记录',exact:true}).first().click();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'trades overflow at '+width);

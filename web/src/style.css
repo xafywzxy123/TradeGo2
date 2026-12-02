@@ -145,3 +145,24 @@ dialog{border-radius:16px;background:#1b2028}.dialog-actions{position:sticky;bot
  .trade-filters .filters{grid-template-columns:1fr 1fr}.trade-filters .filters label:last-child{grid-column:1/-1}
 }
 @media(max-width:360px){.shell{padding-left:8px;padding-right:8px}.top-inner{padding:0 8px}.brand{font-size:15px}.top-actions button{font-size:11px;padding:4px 5px}.trade-table .trade-row{gap:5px 4px;padding:8px}.trade-table td{font-size:11px}.symbol-icon{display:none}.pill{padding:3px 4px}.metric strong{font-size:19px}}
+
+/* 44.9.2 reference-led dashboard: final confirmed order takes precedence over mockup. */
+.sync-status{align-self:center;color:#22c55e;background:#14342c;border:1px solid #235648;border-radius:999px;padding:6px 10px;font-size:12px;white-space:nowrap}
+.sync-status.sync-pending{color:#f4b83f;background:#382f1e;border-color:#6b4d23}
+.capital-main{display:flex;justify-content:space-between;gap:12px;align-items:center;margin-top:13px}.capital-main>div:first-child{min-width:0}.capital-total{overflow-wrap:anywhere}
+.capital-spark{width:min(32%,180px);min-width:68px}.capital-spark svg{width:100%;display:block}.capital-meta small{font-size:12px}
+.dashboard-trend-layout{display:grid;grid-template-columns:minmax(0,2.2fr) minmax(240px,1fr);gap:12px;align-items:start}
+.dashboard-trends,.dashboard-side{min-width:0}.dashboard-bottom{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(210px,1fr);gap:12px;align-items:start}
+.trend-panel .section-head{flex-wrap:wrap}.range-tabs{display:flex;gap:4px;flex-wrap:wrap}.range-tabs button{border:0;min-height:36px;padding:5px 10px;background:transparent;font-size:12px}.range-tabs button[aria-pressed=true]{background:#2374ed;color:white}.chart-note{font-size:11px;line-height:1.5;margin:8px 0}.trend-panel canvas{height:220px;cursor:crosshair;margin-top:6px}.chart-day-label{display:flex;align-items:center;gap:8px;justify-content:space-between;font-size:12px}.chart-day-label select{width:min(65%,230px)}
+.page-overview .core-metrics .metric{position:relative;overflow:hidden;background:linear-gradient(145deg,#172943,#121b2a);border-color:#344963}.page-overview .core-metrics .metric:nth-child(2){background:linear-gradient(145deg,#30204e,#171b30);border-color:#533982}.page-overview .core-metrics .metric:nth-child(3){background:linear-gradient(145deg,#39202b,#1c202b);border-color:#59404c}.page-overview .core-metrics .metric:nth-child(4){background:linear-gradient(145deg,#172d34,#131e2b);border-color:#35535d}
+.page-overview .distribution{min-height:190px}.page-overview .distribution-body{flex-wrap:wrap}.page-overview .distribution-legend{min-width:125px}
+.key-stats .catalog li{font-size:13px}.key-stats .catalog strong{font-variant-numeric:tabular-nums;text-align:right}
+.page-overview .recent-trades .section-head{margin-bottom:8px}
+@media(min-width:768px) and (max-width:900px){
+ .shell{display:grid;grid-template-columns:138px minmax(0,1fr);gap:12px;padding:12px 12px 90px}
+ .app-nav{position:sticky;top:12px;bottom:auto;left:auto;right:auto;display:flex;flex-direction:column;align-self:start;gap:4px;border:1px solid #34425a;border-radius:12px;padding:7px}
+ .app-nav button{display:flex;flex-direction:row;justify-content:flex-start;font-size:12px;gap:5px;padding:5px;min-height:40px}.app-nav .nav-extra,.app-nav.more-open .nav-extra{display:flex;position:static;width:auto;box-shadow:none;border:0;background:transparent}.app-nav .nav-more{display:none}.app-nav .nav-extra[aria-current]{background:#19365d}
+ .core-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.floating{bottom:18px}
+}
+@media(max-width:1100px){.dashboard-trend-layout,.dashboard-bottom{grid-template-columns:1fr;gap:0}.dashboard-side{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
+@media(max-width:767px){.dashboard-side{display:block}.top-inner{flex-wrap:wrap;gap:5px;padding:8px 12px}.top-actions{justify-content:flex-end;flex-wrap:wrap}.sync-status{font-size:10px;padding:4px 6px}.trend-panel canvas{height:190px}.range-tabs button{min-height:34px;padding:5px 9px}.capital-spark{width:28%}.capital-meta small{display:block;margin-top:3px}.page-overview .core-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.page-overview .core-metrics .metric{min-height:84px}}
