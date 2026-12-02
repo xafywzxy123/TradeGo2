@@ -694,6 +694,15 @@ try {
   assert.ok(firstText.includes('遵守交易计划：是'));
   assert.ok(firstText.includes('追单：否'));
   assert.ok(firstText.includes('累计交易净盈亏曲线'));
+  assert.ok(firstText.includes('资金对账与权益变化'));
+  assert.ok(firstText.includes('纯交易资金曲线与含资金流水权益曲线'));
+  assert.ok(firstText.includes('资金净流入$0.00·纯交易期末$130.00·当前权益$130.00'));
+  assert.ok(firstText.includes('逐笔交易回撤曲线'));
+  assert.ok(firstText.includes('不绘制实际顺序回撤曲线'));
+  assert.ok(firstText.includes('交易行为与日期统计'));
+  assert.ok(firstText.includes('平均持仓时间'));
+  assert.ok(firstText.includes('所属周期：'));
+  assert.ok(pdfText(all.path).includes('不拼接权益或资金流水'));
   assert.ok(firstText.includes('交易顺序专项统计（候选口径）'));
   assert.ok(firstText.includes('实际先后无法确定'));
   assert.ok(firstText.includes('初始资金$100.00·当前权益$130.00'));

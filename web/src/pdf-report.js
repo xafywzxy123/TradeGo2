@@ -3,12 +3,12 @@ import fontkit from '@pdf-lib/fontkit';
 import fontUrl from '@expo-google-fonts/noto-sans-sc/400Regular/NotoSansSC_400Regular.ttf?url';
 import { client, unwrap } from './data.js';
 import { imageStage, stages } from './images.js';
-import { money, serverInput, tradeSequence, fromCents } from './metrics.js';
-import {chronologyStats,chronologyReason,percentText,streakText} from './chronology.js';
+import { money, serverInput } from './metrics.js';
+import {chronologyReason,percentText,streakText} from './chronology.js';
 import {encodeReportSource,decodeReportSource} from './report-source.js';
 import { stopTimeline } from './stop-history.js';
 import { disciplineFields, reviewTextFields, reviewStatusLabel, reviewBreakdown } from './review.js';
-import { strategyBreakdown, symbolBreakdown, tradeStatistics } from './analytics.js';
+import { strategyBreakdown, symbolBreakdown } from './analytics.js';
 
 async function toJpeg(blob) {
   const url = URL.createObjectURL(blob);
@@ -36,7 +36,7 @@ export async function readPdfSource(file){
   const pdf=await PDFDocument.load(await file.arrayBuffer(),{updateMetadata:false});
   return decodeReportSource(pdf.getSubject());
 }
-export async function makePdf({ label, trades, rows, capital = null, strategies = [], tags = [], selectedStages, details, source, progress }) {
+export async function makePdf({ label, trades, rows, analysis, strategies = [], tags = [], selectedStages, details, source, progress }) {
   const response = await fetch(fontUrl);
   if (!response.ok) throw new Error('无法加载 PDF 中文字体。');
   const pdf = await PDFDocument.create();
@@ -127,8 +127,7 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
       y-=h+gap;
     }
   }
-  const stats=tradeStatistics(trades);
-  const chronological=chronologyStats(trades,{initial:capital?.initial??null,completeCycle:Boolean(capital)});
+  const {stats,chronological,capital}=analysis;
   const formatFactor=value=>value===Infinity?'∞':value?.toFixed(2)??'—';
   const optionalMoney=value=>value==null?'—':money(value);
   const payoff=value=>value==null?'—':value.toFixed(2)+':1';
@@ -155,7 +154,7 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
   y-=9;
   section('累计交易净盈亏曲线（不含存取款）',168);
   line('按平仓时间排序；缺时间按创建时间排序；同刻按记录顺序。',9,muted);
-  const points=[0,...tradeSequence(trades).map(p=>fromCents(p.net))];
+  const points=analysis.pnl;
   const low=points.reduce((a,b)=>Math.min(a,b),0),high=points.reduce((a,b)=>Math.max(a,b),0);
   const pad=(high-low||1)*.08,min=low-pad,max=high+pad;
   const x0=left+76,x1=right-8,top=y-8,bottom=top-108;
@@ -176,6 +175,60 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
   }
   y=bottom-19;
   line('交易序号 · 起点为 0 · 最低 '+money(low)+' · 最高 '+money(high)+' · 期末 '+money(stats.net),9,muted);
+  y-=7;
+  // Shared bounded drawing helper for additional curves; statistics use every
+  // original point. Display daily values with two series or actual-order drawdown.
+  function extraChart(series,labels){
+    ensure(158);
+    const count=labels.length;
+    let lo=Infinity,hi=-Infinity;
+    for(const s of series)for(const v of s.values){lo=Math.min(lo,v);hi=Math.max(hi,v);}
+    const pad=(hi-lo||1)*.08,min=lo-pad,max=hi+pad;
+    const ticks=Array.from({length:5},(_,i)=>min+(max-min)*i/4);
+    const axisWidth=Math.max(72,...ticks.map(v=>width(money(v),7)+12));
+    const x0=left+axisWidth,x1=right-8,top=y-7,bottom=top-110;
+    const X=i=>x0+(x1-x0)*i/Math.max(1,count-1),Y=v=>bottom+(v-min)/(max-min)*(top-bottom);
+    page.drawRectangle({x:x0,y:bottom,width:x1-x0,height:top-bottom,color:rgb(.98,.985,.99)});
+    for(const v of ticks){rule(x0,x1,Y(v));const t=money(v);text(t,x0-6-width(t,7),Y(v)-3,7,muted);}
+    if(min<=0&&max>=0)rule(x0,x1,Y(0),muted,.8);
+    for(const s of series){
+      for(let i=1;i<count;i++)page.drawLine({start:{x:X(i-1),y:Y(s.values[i-1])},end:{x:X(i),y:Y(s.values[i])},thickness:1.45,color:s.color});
+      page.drawCircle({x:X(count-1),y:Y(s.values[count-1]),size:2.1,color:s.color});
+    }
+    const indices=count<4?[...labels.keys()]:[0,Math.floor((count-1)/2),count-1];
+    for(const i of indices){
+      const t=labels[i],w=width(t,7);
+      text(t,Math.max(left,Math.min(right-w,X(i)-w/2)),bottom-13,7,muted);
+    }
+    y=bottom-20;
+    let x=left;
+    for(const s of series){rule(x,x+16,y-4,s.color,2);text(s.name,x+21,y-7,9,ink);x+=width(s.name,9)+40;}
+    y-=22;
+  }
+  section('资金对账与权益变化',70);
+  if(capital){
+    line('初始资金 '+money(capital.initial)+' · 交易净盈亏 '+money(stats.net));
+    line('存入 '+money(capital.deposit)+' · 取出 '+money(capital.withdrawal)+' · 调整 '+money(capital.adjustment));
+    line('资金净流入 '+money(capital.netCash)+' · 纯交易期末 '+money(capital.trading)+' · '+(capital.archived?'封存结束资金 ':'当前权益 ')+money(capital.ending));
+    line('初始资金 + 交易净盈亏 + 资金净流入 = 期末权益（已对账）',9,muted);
+    if(capital.archived)line('已核验封存金额与明细一致。',9,muted);
+    if(analysis.undatedCount||capital.missingCashCount){
+      line('日期曲线仅含有效日期：未定日期交易 '+analysis.undatedCount+' 笔 · 未定日期流水 '+capital.missingCashCount+' 笔。',9,negative);
+      line('日期曲线期末 '+money(capital.datedEnding)+' · 未纳入日期曲线的净额 '+money(capital.omittedNet)+'；完整权益仍包含上述净额。',9,muted);
+    }
+    if(capital.daily.length>1){
+      line('纯交易资金曲线与含资金流水权益曲线（每日结束值，MT5 UTC+2）',10,accent);
+      extraChart([{name:'纯交易资金',color:positive,values:capital.daily.map(d=>d.trading)},{name:'含流水权益',color:accent,values:capital.daily.map(d=>d.equity)}],capital.daily.map(d=>d.day));
+      line('横轴为有交易或资金流水的日期，按记录组等距排列；非实时浮动权益。',9,muted);
+    }else line('没有有效日期记录，不绘制日期权益曲线。',9,muted);
+  }else line('日期范围或全部周期报告不具有唯一完整周期本金，不拼接权益或资金流水。',10,muted);
+  y-=8;
+  section('逐笔交易回撤曲线',45);
+  if(analysis.drawdown){
+    line('已实现累计净盈亏相对历史峰值的回撤金额，不含存取款。',9,muted);
+    extraChart([{name:'回撤金额 (USD)',color:negative,values:analysis.drawdown}],analysis.drawdown.map((_,i)=>String(i)));
+    line('最大回撤 '+money(chronological.maxDrawdown)+' · 横轴为交易序号；不是持仓浮动权益回撤。',9,muted);
+  }else line(chronologyReason(chronological.reason)+'，不绘制实际顺序回撤曲线；原金额回撤为记录顺序估算。',9,muted);
   y-=7;
   section('交易顺序专项统计（候选口径）',75);
   line('有效 R 样本 '+chronological.rCount+' / '+chronological.count,10);
@@ -213,6 +266,16 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
     rule(left,right,y);y-=8;
   }
   y-=8;
+  section('交易行为与日期统计',50);
+  for(const d of analysis.direction)line((d.direction==='long'?'做多':'做空')+' '+d.count+' 笔 · 净盈亏 '+money(d.net)+' · 胜率 '+rate(d.winRate)+' · PF '+formatFactor(d.profitFactor),10);
+  const behavior=analysis.behavior;
+  line('最佳单笔 '+optionalMoney(behavior.best)+' · 最差单笔 '+optionalMoney(behavior.worst),10);
+  line('平均持仓时间 '+(behavior.duration==null?'—':(behavior.duration/60000).toFixed(1)+' 分钟')+' · 有效样本 '+behavior.durationCount+' / '+trades.length,10);
+  line('月份统计（MT5 UTC+2，最近 '+analysis.monthly.length+' / '+analysis.monthCount+' 个有交易月份）',11,accent);
+  for(const m of analysis.monthly)line(m.key+' · '+m.count+' 笔 · 净盈亏 '+money(m.net)+' · 胜率 '+rate(m.winRate)+' · PF '+formatFactor(m.profitFactor),10);
+  if(!analysis.monthly.length)line('暂无有效平仓日期。',9,muted);
+  if(analysis.undatedCount)line('未纳入日期统计：'+analysis.undatedCount+' 笔 · 净盈亏 '+money(analysis.undatedNet)+'；仍计入交易总计。',9,muted);
+  y-=8;
   section('交易复盘分析',48);
   const review=reviewBreakdown(trades,tags);
   const counts=rows=>rows.length?rows.map(r=>r.label+' '+r.count+' 笔').join(' · '):'暂无记录';
@@ -237,10 +300,12 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
     text(name,left+9,y-17,12,ink);
     text(amount,right-9-width(amount,12),y-17,12,tone(row.final_net_pnl));
     y-=33;context='交易明细 · '+(index+1)+'. '+row.symbol_code;
+    if(row.cycle)line('所属周期：'+row.cycle,9,muted);
     line('开仓 '+(row.opened_at??'—')+'   平仓 '+(row.closed_at??'—'));
     line('开仓价 '+(row.open_price??'—')+' · 平仓价 '+(row.close_price??'—')+' · 仓位 '+(row.quantity??'—')+' '+(row.quantity_unit??''));
     line('初始风险 '+optionalMoney(row.initial_risk_amount)+' · R '+(row.r_multiple==null?'—':Number(row.r_multiple).toFixed(2))+' · 初始止损 '+(row.initial_stop_price??'—'));
-    line('最终止损 '+(row.final_stop_price??'—'));
+    line('最终止损 '+(row.final_stop_price??'—')+' · 初始风险比例 '+(trade.initial_risk_pct??'—')+' · 计划盈亏比 '+(trade.planned_rr??'—'));
+    line('复盘状态：'+reviewStatusLabel(trade.review_status),9,muted);
     const captured=details?.[trade.id];
     if(!captured)throw Error('缺少本次报告附件快照。');
     const history=stopTimeline(captured.stops,trade.initial_stop_price);
@@ -249,7 +314,6 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
       for(const h of history)line(serverInput(h.moved_at).replace('T',' ')+' · '+(h.previous??'未记录')+' → '+h.stop_price+(h.note?' · '+h.note:''),10,ink,8);
     }
     if(row.strategy)line('策略：'+row.strategy);
-    if(trade.review_status)line('复盘状态：'+reviewStatusLabel(trade.review_status));
     for(const [key,label] of reviewTextFields)if(trade[key])line(label+'：'+trade[key]);
     for(const [key,label] of disciplineFields)if(typeof trade[key]==='boolean')line(label+'：'+(trade[key]?'是':'否'),10);
     if(row.mistake_tag_names?.length)line('错误标签：'+row.mistake_tag_names.join('、'));

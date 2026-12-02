@@ -9,6 +9,7 @@ import { offlineStore, syncQueuedTrades, assertCycleSealReady } from './offline.
 import { bindPwaControls, pwaControls, checkAppUpdate } from './install.js';
 import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport, cycleReportRevision, assertReportRevision, samePdfBytes, previewPdf, sharePdf, readReportDetails, verifyReportSnapshot, checkCycleReportSource } from './reports.js';
 import {makeReportSource,sourceStatusText} from './report-source.js';
+import {reportAnalysis} from './report-analysis.js';
 import {SnapshotChangedError} from './snapshot.js';
 import { calendarDays, groupTrades, shiftMonth, strategyBreakdown, strategyIdsOf, symbolBreakdown, tradeDay, tradeStatistics } from './analytics.js';
 import { imageStage, readImages, signImages, stages, uploadQueuedImage, validateImage } from './images.js';
@@ -907,12 +908,8 @@ function bindReports(cycle) {
         checkAppUpdate().catch(()=>{});
         throw new Error('PDF 模块加载失败，可能是应用版本更新或网络异常。请联网，关闭并重新打开 TradeGo；如显示「更新应用」，先更新再生成。无需清除浏览器数据。');
       }
-      const capital = scope === 'cycle' ? {
-        initial: Number(freshCycle.initial_capital),
-        ending: Number(freshCycle.ending_capital ?? curves(freshCycle.initial_capital, trades, workspace.cash.filter(c => c.cycle_id === cycle.id)).at(-1).equity),
-        archived: freshCycle.status === 'archived',
-      } : null;
-      const { file, skipped } = await makePdf({ label, trades, rows, capital, strategies: workspace.strategies, tags: workspace.tags, selectedStages, details, source,
+      const analysis=reportAnalysis(trades,{cycle:freshCycle,cash:workspace.cash});
+      const { file, skipped } = await makePdf({ label, trades, rows, analysis, strategies: workspace.strategies, tags: workspace.tags, selectedStages, details, source,
         progress: (current,total) => notice(form, '正在处理交易截图 ' + current + '/' + total + '…'),
       });
       if(!stillHere())return;

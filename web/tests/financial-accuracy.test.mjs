@@ -260,3 +260,30 @@ test('report cannot switch read modes or accept changed server fingerprint',()=>
  assert.throws(()=>assertSameAtomicCapture(a,snapshotFixture()),SnapshotChangedError);
  assert.throws(()=>assertSameAtomicCapture(snapshotFixture(),b),SnapshotChangedError);
 });
+
+import {reportAnalysis} from '../src/report-analysis.js';
+test('report reconciles exact cash flows and separate daily and trade curves',()=>{
+ const cycle={id:'cycle',initial_capital:'100.00',status:'active'};
+ const cash=flows.map(f=>({...f,cycle_id:'cycle'}));
+ const p=reportAnalysis(rows,{cycle,cash});
+ assert.equal(p.stats.net,40);assert.equal(p.capital.deposit,40);assert.equal(p.capital.withdrawal,15);
+ assert.equal(p.capital.adjustment,-5);assert.equal(p.capital.netCash,20);
+ assert.equal(p.capital.trading,140);assert.equal(p.capital.ending,160);
+ assert.deepEqual(p.capital.daily.at(-1),{day:'2026-12-04',trading:140,equity:160});
+ assert.deepEqual(p.pnl,[0,30,20,20,40]);assert.deepEqual(p.drawdown,[0,0,10,10,0]);
+ assert.equal(p.monthly[0].net,40);
+ assert.equal(reportAnalysis(rows,{cycle:{...cycle,status:'archived',ending_capital:'160.00'},cash}).capital.archived,true);
+ assert.throws(()=>reportAnalysis(rows,{cycle:{...cycle,status:'archived',ending_capital:'159.99'},cash}),/对账不一致/);
+});
+test('report suppresses uncertain drawdown and does not invent dates or multi-cycle equity',()=>{
+ const undated={...rows[0],id:'unknown-report',closed_at:null,final_net_pnl:'7.00'};
+ const deleted={...rows[1],id:'deleted-report',deleted_at:'2026-12-01T00:00:00Z',final_net_pnl:'999.00'};
+ const cash=[...flows.map(f=>({...f,cycle_id:'cycle'})),{type:'deposit',amount:'2.00',cycle_id:'cycle',occurred_at:null}];
+ const p=reportAnalysis([...rows,undated,deleted],{cycle:{id:'cycle',initial_capital:'100.00',status:'active'},cash});
+ assert.equal(p.stats.net,47);assert.equal(p.undatedCount,1);assert.equal(p.undatedNet,7);
+ assert.equal(p.capital.ending,169);assert.equal(p.capital.datedEnding,160);assert.equal(p.capital.omittedNet,9);assert.equal(p.drawdown,null);
+ const other={...rows[1],id:'other',cycle_id:'other'};
+ const all=reportAnalysis([...rows,other]);
+ assert.equal(all.capital,null);assert.equal(all.drawdown,null);
+ assert.throws(()=>reportAnalysis([...rows,other],{cycle:{id:'cycle',initial_capital:'100.00'}}),/其他周期/);
+});
