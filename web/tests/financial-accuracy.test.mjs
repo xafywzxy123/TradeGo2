@@ -309,3 +309,19 @@ test('PDF rejects empty or size-mismatched downloaded screenshots; legacy missin
  assert.throws(()=>verifyImageSize(bytes,{size_bytes:2}),/大小/);
  assert.throws(()=>verifyImageSize(new Blob([]),{}),/为空/);
 });
+
+import {readAllPages} from '../src/pagination.js';
+test('pagination reads exact page multiples, final partial page and empty dataset without skipping IDs',async()=>{
+ for(const count of [0,249,250,251,1000,1260,10000]){
+  const rows=Array.from({length:count},(_,i)=>({id:String(i)}));const ranges=[];
+  const actual=await readAllPages(async(from,to)=>{ranges.push([from,to]);return rows.slice(from,to+1);});
+  assert.deepEqual(actual,rows);assert.equal(ranges.length,Math.floor(count/250)+1);
+  assert.ok(ranges.every(([from,to],i)=>from===i*250&&to===from+249));
+ }
+ await assert.rejects(()=>readAllPages(async()=>null),/分页响应异常/);
+ await assert.rejects(()=>readAllPages(async()=>Array(251).fill({id:'bad'})),/分页响应异常/);
+});
+test('extreme gross exposure rejected even when offsetting trades have zero net',()=>{
+ const ws={account:{initial_capital:'0.00'},cycles:[],trades:[{final_net_pnl:'30000000000000.00'},{final_net_pnl:'-30000000000000.00'}],cash:[]};
+ assert.throws(()=>assertFinancialWorkspace(ws),FinancialDataError);
+});

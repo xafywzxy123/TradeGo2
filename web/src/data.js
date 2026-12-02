@@ -5,6 +5,7 @@ import { usdCents } from './metrics.js';
 import {financialColumns} from './financial-wire.js';
 import {strategySaveArgs} from './snapshot.js';
 import {readWorkspaceFromSources} from './atomic-workspace.js';
+import {readAllPages} from './pagination.js';
 
 // Capture callback intent before the SDK consumes and clears URL fragments.
 const callbackUrl = new URL(location.href);
@@ -24,13 +25,7 @@ export function unwrap({ data, error }) {
 }
 
 export async function list(table, configure, columns = '*') {
-  const limit = 250;
-  const rows = [];
-  for (let offset = 0; ; offset += limit) {
-    const page = unwrap(await configure(client.from(table).select(columns)).range(offset, offset + limit - 1));
-    rows.push(...page);
-    if (page.length < limit) return rows;
-  }
+  return readAllPages(async(from,to)=>unwrap(await configure(client.from(table).select(columns)).range(from,to)));
 }
 
 async function readWorkspaceOnce() {

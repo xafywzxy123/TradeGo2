@@ -2,7 +2,7 @@
 WITH cases(name,initial) AS (VALUES
  ('empty',100.00::numeric),('mixed',100.00),('wins',0.00),('losses',5.00),
  ('flat',0.00),('unknown_date',20.00),('ties',100.00),('large_balance',35184372088832.00),
- ('fractional',0.00),('round_r',10.00)
+ ('fractional',0.00),('round_r',10.00),('stress_10000',10000.00)
 ), raw(case_name,id,pnl,risk,closed_at,deleted) AS (VALUES
  ('mixed','a',30.00::numeric,10.00::numeric,'2026-12-01T12:00:00Z'::timestamptz,false),
  ('mixed','b',-10,10,'2026-12-02T12:00:00Z',false),
@@ -28,6 +28,12 @@ WITH cases(name,initial) AS (VALUES
  SELECT case_name,id,pnl::numeric(18,2) AS pnl,risk::numeric(18,2) AS risk,closed_at,deleted FROM raw
  UNION ALL
  SELECT 'fractional',lpad(n::text,4,'0'),(CASE WHEN n%2=0 THEN 0.03 ELSE -0.01 END)::numeric(18,2),1::numeric(18,2),'2026-12-01T12:00:00Z'::timestamptz,false FROM generate_series(1,100) n
+ UNION ALL
+ SELECT 'stress_10000',lpad(n::text,6,'0'),
+ (CASE WHEN n%9=0 THEN 0 ELSE ((n*73)%20001-10000)::numeric/100 END)::numeric(18,2),
+ (CASE WHEN n%7=0 THEN NULL ELSE ((n*19)%3000+1)::numeric/100 END)::numeric(18,2),
+ CASE WHEN n%97=0 THEN NULL ELSE '2023-01-01T21:59:59Z'::timestamptz+n*interval '4 hours'+(n%1000)*interval '1 microsecond' END,
+ n%13=0 FROM generate_series(1,10000) n
 ), t AS (
  SELECT *, '2026-12-05T00:00:00Z'::timestamptz AS created_at,
  (CASE WHEN risk>0 THEN pnl/risk END)::numeric(22,4) AS r FROM input
@@ -37,6 +43,13 @@ WITH cases(name,initial) AS (VALUES
  ('mixed','cash-b','withdrawal',15.00,'2026-12-02T13:00:00Z'),
  ('mixed','cash-c','adjustment',-5.00,'2026-12-03T13:00:00Z'),
  ('unknown_date','cash-a','deposit',2.00,'2026-12-02T13:00:00Z')
+
+ UNION ALL
+ SELECT 'stress_10000','stress-cash-'||lpad(n::text,4,'0'),
+ CASE n%3 WHEN 0 THEN 'deposit' WHEN 1 THEN 'withdrawal' ELSE 'adjustment' END,
+ CASE n%3 WHEN 0 THEN 15.03::numeric WHEN 1 THEN 5.01::numeric ELSE -0.02::numeric END,
+ '2023-01-01T22:00:00Z'::timestamptz+n*interval '10 days'
+ FROM generate_series(1,120) n
 ), cash_signed AS (SELECT *,CASE WHEN type='withdrawal' THEN -amount ELSE amount END AS delta FROM cash),
  running AS (
  SELECT *,sum(pnl) OVER(PARTITION BY case_name ORDER BY coalesce(closed_at,created_at),created_at,id COLLATE "C" ROWS UNBOUNDED PRECEDING) AS net FROM live
@@ -68,7 +81,8 @@ WITH cases(name,initial) AS (VALUES
  'drawdown',coalesce((SELECT max(dd) FROM peaks WHERE case_name=s.name),0)::text,
  'equity',(initial+net+coalesce((SELECT sum(delta) FROM cash_signed WHERE case_name=s.name),0))::text,
  'sequence',coalesce((SELECT jsonb_agg(jsonb_build_array(id,net::text,dd::text) ORDER BY coalesce(closed_at,created_at),created_at,id COLLATE "C") FROM peaks WHERE case_name=s.name),'[]'::jsonb),
- 'dated',coalesce((SELECT jsonb_agg(jsonb_build_array(trade_day::text,cumulative::text,(initial+equity_delta)::text) ORDER BY trade_day) FROM dated WHERE case_name=s.name),'[]'::jsonb)
+ 'dated',coalesce((SELECT jsonb_agg(jsonb_build_array(trade_day::text,cumulative::text,(initial+equity_delta)::text) ORDER BY trade_day) FROM dated WHERE case_name=s.name),'[]'::jsonb),
+ 'months',coalesce((SELECT jsonb_agg(jsonb_build_array(m,n,net::text) ORDER BY m) FROM (SELECT to_char((closed_at AT TIME ZONE 'UTC')+interval '2 hours','YYYY-MM') AS m,count(*) AS n,sum(pnl) AS net FROM live WHERE case_name=s.name AND closed_at IS NOT NULL GROUP BY 1) monthly),'[]'::jsonb)
  )) AS payload FROM totals s
 )
 SELECT jsonb_agg(payload ORDER BY name) AS financial_cases FROM answer;

@@ -6,6 +6,8 @@ import {parseAtomicWorkspace,atomicCapture,readWorkspaceFromSources} from '../..
 import {assertFinancialWorkspace,FinancialDataError,usdCents,curves} from '../../web/src/metrics.js';
 import {tradeStatistics} from '../../web/src/analytics.js';
 import {dashboardDays} from '../../web/src/dashboard.js';
+import {readAllPages} from '../../web/src/pagination.js';
+import {performance} from 'node:perf_hooks';
 export async function verifyFinancialApi({admin,make,key,ok,login,fixtures,clients,other}){
  assert.equal(process.env.TRADEGO_ISOLATED_REPLAY,'1');
  const fixture={email:'tg-fin-'+randomUUID()+'@example.invalid',password:randomBytes(32).toString('hex')+'Aa1!'};
@@ -116,15 +118,38 @@ export async function verifyFinancialApi({admin,make,key,ok,login,fixtures,clien
  // More rows than the ordinary REST pagination size, including precise amounts.
  const bulk=Array.from({length:260},()=>({id:randomUUID(),account_id:account.id,cycle_id:reset,symbol_code:'BTCUSD',direction:'long',final_net_pnl:'0.01',initial_risk_amount:'0.03'}));
  ok(await a.from('trades').insert(bulk),'atomic snapshot bulk fixture');
- const large=await snap(b);
+ let large=await snap(b);
  assert.notEqual(large.fingerprint,first.fingerprint);
  assert.equal(large.snapshot.trades.filter(t=>t.cycle_id===reset).length,260);
  assert.equal(tradeStatistics(large.snapshot.trades.filter(t=>t.cycle_id===reset)).net,2.6);
  assert.ok(large.snapshot.trades.filter(t=>t.cycle_id===reset).every(t=>t.final_net_pnl==='0.01'&&t.r_multiple==='0.3333'));
  assert.deepEqual(await snap(a),large);
+ // Exceed the common 1000-row REST cap with real authenticated inserts.
+ const patterns=['0.01','-0.03','0.00','1.27','-0.25'];
+ const additional=Array.from({length:1000},(_,i)=>({id:randomUUID(),account_id:account.id,cycle_id:reset,symbol_code:['XAUUSD','BTCUSD','ETHUSD'][i%3],direction:i%2?'long':'short',final_net_pnl:patterns[i%5],initial_risk_amount:'0.03',closed_at:new Date(Date.UTC(2024,0,1,12)+i*86400000).toISOString()}));
+ for(let i=0;i<additional.length;i+=100)ok(await a.from('trades').insert(additional.slice(i,i+100)),'large authenticated fixture batch');
+ const expectedIds=[...bulk,...additional].map(t=>t.id).sort();
+ const start=performance.now();
+ large=await snap(b);
+ const elapsed=Math.round(performance.now()-start);
+ const actual=large.snapshot.trades.filter(t=>t.cycle_id===reset);
+ assert.equal(actual.length,1260);assert.deepEqual(actual.map(t=>t.id).sort(),expectedIds);
+ const stats=tradeStatistics(actual);assert.equal(stats.net,202.6);assert.equal(stats.wins,660);assert.equal(stats.losses,400);assert.equal(stats.breakeven,200);
+ assert.equal(curves('100.00',actual,[]).at(-1).equity,302.6);
+ const parsed=parseAtomicWorkspace(large,true);assert.equal(parsed.trades.filter(t=>t.cycle_id===reset).length,1260);
+ assert.deepEqual(await snap(a),large);
+ let pages=0;
+ const paged=await readAllPages(async(from,to)=>{
+  pages++;
+  return ok(await a.from('trades').select(financialColumns.trades).eq('cycle_id',reset).order('closed_at',{ascending:false,nullsFirst:false}).order('created_at',{ascending:false}).order('id').range(from,to),'real paginated financial rows');
+ });
+ assert.equal(pages,6);assert.deepEqual(paged.map(t=>t.id).sort(),expectedIds);
+ assert.deepEqual(tradeStatistics(paged),stats);
+ assert.equal((await snap(other)).snapshot.trades.some(t=>expectedIds.includes(t.id)),false);
+ console.log('PASS: 1260 real API trades, 6 REST pages, atomic snapshot ID coverage and matching totals; RPC '+elapsed+' ms; serialized snapshot '+Buffer.byteLength(JSON.stringify(large))+' bytes');
  const session=ok(await b.rpc('list_my_login_sessions'),'snapshot B session').find(s=>s.is_current);
  ok(await a.rpc('revoke_my_other_tradego_session',{p_session_id:session.session_id}),'snapshot revoke B');
  assert((await b.rpc('my_tradego_workspace_snapshot',{p_include_details:true})).error,'revoked snapshot accepted');
  assert.deepEqual(await snap(a),large);
- console.log('PASS: atomic SQL workspace snapshot, exact decimals, 260 additional rows, account isolation, revoked and anonymous denial');
+ console.log('PASS: atomic SQL workspace snapshot, exact decimals, 1260 additional rows, account isolation, revoked and anonymous denial');
 }
