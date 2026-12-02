@@ -64,7 +64,11 @@ export async function verifyScheduledCleanup({url,adminKey,admin,make,key,ok,log
  const old=await gcState();
  await put(old,gcBytes('legacy'));
  const current=await reserve(old),currentBytes=gcBytes('current');await put(current,currentBytes);
+ const wrongSize=await ga.rpc('commit_my_report_publication',{p_cycle:gcId,p_id:current.id,p_size:currentBytes.length+1});
+ assert.equal(wrongSize.error?.message,'Report object not confirmed','actual Storage size validation must execute, not fail with ambiguous SQL');
+ assert.deepEqual(await gcState(),old,'wrong size must not advance report pointer');
  ok(await ga.rpc('commit_my_report_publication',{p_cycle:gcId,p_id:current.id,p_size:currentBytes.length}),'GC publish current');
+ assert.equal((await gcState()).generation,current.id);
  const base=await gcState(),expired=await reserve(base),pending=await reserve(base);
  const expiredBytes=gcBytes('expired'),pendingBytes=gcBytes('pending');await put(expired,expiredBytes);await put(pending,pendingBytes);
  // Test-only time shift on precisely one disposable reservation. No hosted use.

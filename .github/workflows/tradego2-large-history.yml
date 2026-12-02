@@ -2,7 +2,7 @@ name: TradeGo 2.0 independent large-history browser stress (no deployment)
 on:
   push:
     branches: [feature/ui-44.9.1]
-    paths: ['web/tests/large-history-browser.mjs','web/src/chart-samples.js','.github/workflows/tradego2-large-history.yml', 'docs/release-candidate-45.8.1.md', 'docs/release-candidate-45.8.2-fix.md']
+    paths: ['web/tests/large-history-browser.mjs','web/src/chart-samples.js','.github/workflows/tradego2-large-history.yml', 'docs/release-candidate-45.8.1.md', 'docs/release-candidate-45.8.2-fix.md', 'docs/release-candidate-45.8.2-storage-fix.md']
   workflow_dispatch:
 permissions:
   contents: read
