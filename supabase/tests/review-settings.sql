@@ -20,15 +20,15 @@ BEGIN
         INSERT INTO public.mistake_tags(name,category,is_active)
         VALUES('提早入场','自定义',true) RETURNING id INTO tag_key;
         SELECT id INTO STRICT cycle_key FROM public.create_trading_cycle(account_key,'reset',100);
-        INSERT INTO public.trades(account_id,cycle_id,symbol_code,direction,final_net_pnl,strategy_id)
-        VALUES(account_key,cycle_key,'XAUUSD','long',5,strategy_key) RETURNING id INTO trade_key;
+        trade_key:=gen_random_uuid();
+        PERFORM public.save_trade_with_strategies(trade_key,NULL,jsonb_build_object('account_id',account_key,'cycle_id',cycle_key,'symbol_code','XAUUSD','direction','long','final_net_pnl',5),ARRAY[strategy_key]);
         INSERT INTO public.trade_mistake_tags(trade_id,tag_id) VALUES(trade_key,tag_key);
 
         UPDATE public.strategies SET deleted_at=now() WHERE id=strategy_key AND version=1;
         IF NOT FOUND THEN RAISE EXCEPTION 'Strategy archive failed'; END IF;
         UPDATE public.mistake_tags SET is_active=false WHERE id=tag_key AND version=1;
         IF NOT FOUND THEN RAISE EXCEPTION 'Tag deactivation failed'; END IF;
-        IF NOT EXISTS (SELECT 1 FROM public.trades WHERE id=trade_key AND strategy_id=strategy_key)
+        IF NOT EXISTS (SELECT 1 FROM public.trade_strategies WHERE trade_id=trade_key AND strategy_id=strategy_key)
            OR NOT EXISTS (SELECT 1 FROM public.trade_mistake_tags WHERE trade_id=trade_key AND tag_id=tag_key)
         THEN RAISE EXCEPTION 'Historical associations were lost'; END IF;
 
