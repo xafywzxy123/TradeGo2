@@ -97,8 +97,16 @@ try {
       if(request.method()==='DELETE'){stops.delete(key);return send({id:key});}
     }
     if (url.pathname.endsWith('/trades')) {
-      assert.equal(request.method(),'GET','legacy direct insert is forbidden');
       const key = url.searchParams.get('id')?.slice(3);
+      if(request.method()==='PATCH'){
+        const row=cloud.get(key),version=Number(url.searchParams.get('version')?.slice(3));
+        const payload=request.postDataJSON();
+        assert.deepEqual(Object.keys(payload),['deleted_at'],'only soft delete/restore is allowed in this fixture');
+        if(!row||row.version!==version)return send(null);
+        row.deleted_at=payload.deleted_at;row.version++;
+        return send({id:key});
+      }
+      assert.equal(request.method(),'GET','legacy direct insert is forbidden');
       return send(key ? [...cloud.values()].filter(row => row.id === key) : [...cloud.values()]);
     }
     return send([]);
@@ -385,8 +393,43 @@ try {
   await page.getByRole('button',{name:'关闭',exact:true}).click();
   await page.locator('#recycle-clear').click();
   await page.screenshot({path:'ui-screenshots/mobile-recycle.png',fullPage:true});
-  await page.getByRole('button',{name:'更多',exact:true}).click();
+  // Actual versioned mock write, not merely opening and canceling the dialog.
+  await page.locator('#recycle-all').click();
+  await page.locator('#recycle-restore').click();
+  await page.getByRole('button',{name:'确认恢复',exact:true}).click();
+  await page.getByText('已恢复 1 笔',{exact:true}).waitFor();
+  assert.equal(cloud.get(removed.id).deleted_at,null);
+  await page.getByRole('button',{name:'交易记录',exact:true}).first().click();
+  await page.locator('[data-trade="'+removed.id+'"]').waitFor();
+  assert.equal(await page.locator('.trade-metrics .metric').first().locator('strong').textContent(),'4');
+  await page.locator('[data-trade="'+removed.id+'"]').click();
+  await page.getByRole('button',{name:'移入回收站',exact:true}).click();
+  await page.getByRole('button',{name:'确认',exact:true}).click();
+  await page.locator('[data-trade="'+removed.id+'"]').waitFor({state:'detached'});
+  assert.ok(cloud.get(removed.id).deleted_at);
+  assert.equal(await page.locator('.trade-metrics .metric').first().locator('strong').textContent(),'3');
+  console.log('PASS: mock versioned recycle restore, statistics inclusion, and soft deletion');
+  // Every navigation destination at each supported width, including compact More.
+  for(const width of [320,390,820,1280]){
+    await page.setViewportSize({width,height:844});
+    for(const dest of ['overview','trades','analytics','calendar','library','funds','reports','recycle','settings']){
+      const target=page.locator('nav [data-page="'+dest+'"]');
+      if(!(await target.isVisible()))await page.locator('#more-nav').click();
+      await target.click();
+      assert.equal(await target.getAttribute('aria-current'),'page');
+      assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'page '+dest+' overflow at '+width);
+      if(dest==='settings')assert.equal(await page.locator('.settings-section').count(),6);
+      if(dest==='library'){
+        await page.locator('[data-library-mode="tags"]').click();
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'tags overflow at '+width);
+        await page.locator('[data-library-mode="strategies"]').click();
+      }
+    }
+  }
+  await page.setViewportSize({width:390,height:844});
+  await page.locator('#more-nav').click();
   await page.getByRole('button',{name:'数据中心',exact:true}).click();
+  console.log('PASS: all nine navigation destinations and both library views at 320/390/820/1280 widths');
   assert.equal(await page.locator('.data-metrics .metric').count(),3);
   await page.screenshot({path:'ui-screenshots/mobile-data-center.png',fullPage:true});
   for(const width of [320,820,1280]){

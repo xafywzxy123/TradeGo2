@@ -289,7 +289,7 @@ function render() {
   const latestTrade = [...live].filter(t=>t.closed_at).sort((a,b)=>Date.parse(b.closed_at)-Date.parse(a.closed_at))[0];
   const month = state.month ?? (latestTrade ? tradeDay(latestTrade).slice(0, 7) : currentMonth);
   root.innerHTML = `<header class="top"><div class="top-inner">${brand}<div class="top-actions">
-    ${pwaControls}<span class="sync-status ${entries.length?'sync-pending':''}" aria-live="polite">${entries.length?'待同步 '+entries.length+' 笔':syncedAt?'已同步 · '+serverInput(syncedAt.toISOString()).slice(5).replace('T',' '):'云端已连接'}</span><button id="refresh">刷新</button><button id="signout">退出</button></div></div></header>
+    ${state.page==='settings'?'':pwaControls}<span class="sync-status ${entries.length?'sync-pending':''}" aria-live="polite">${entries.length?'待同步 '+entries.length+' 笔':syncedAt?'已同步 · '+serverInput(syncedAt.toISOString()).slice(5).replace('T',' '):'云端已连接'}</span><button id="refresh">刷新</button><button id="signout">退出</button></div></div></header>
     <div class="shell"><nav class="app-nav ${state.more?'more-open':''}" aria-label="页面">${Object.entries(tabs).filter(([id])=>corePages.includes(id)).map(navButton).join('')}<div class="nav-extra-menu">${Object.entries(tabs).filter(([id])=>!corePages.includes(id)).map(navButton).join('')}</div><button class="nav-more" id="more-nav" aria-expanded="${state.more}" ${!corePages.includes(state.page)?'data-active="true"':''}><span class="nav-icon" aria-hidden="true">•••</span><span>更多</span></button></nav>
     <main class="page-${state.page}"><div class="heading"><div><p class="muted">${html(account.name)} · USD</p><h1>${tabs[state.page]}</h1></div>
     <div class="cycle-actions">

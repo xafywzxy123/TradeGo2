@@ -8,7 +8,8 @@ on:
 
 concurrency:
   group: tradego2-ui-review-${{ github.ref }}
-  cancel-in-progress: true
+  # Preserve in-flight PDF rendering artifacts for review rather than canceling them.
+  cancel-in-progress: false
 
 permissions:
   contents: read

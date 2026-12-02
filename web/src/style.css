@@ -201,3 +201,10 @@ dialog{border-radius:16px;background:#1b2028}.dialog-actions{position:sticky;bot
 /* 44.9.8 PDF control panel: separate scope / screenshots / output actions. */
 .report-card h3{font-size:15px;margin:0 0 8px}.report-layout{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(220px,1fr);gap:16px;align-items:start}.report-options,.report-controls{min-width:0}.report-controls{background:#141e2b;border:1px solid #334155;border-radius:10px;padding:12px}.report-controls .report-buttons{display:grid;grid-template-columns:1fr;gap:8px}.report-buttons button{width:100%;min-height:40px}.report-card #report-images{margin-top:8px}.report-card #pdf-ready{border-top:1px solid #334155;margin-top:14px;padding-top:12px}.report-card #pdf-ready:not([hidden]) .cycle-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}.report-card #pdf-ready button{min-width:0;font-size:12px}.report-card .report-options .fields{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
 @media(max-width:767px){.report-layout{grid-template-columns:1fr;gap:9px}.report-controls{padding:10px}.report-card .report-options .fields{grid-template-columns:1fr}.report-card #pdf-ready:not([hidden]) .cycle-actions{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+/* 44.9.9: keep the floating action clear of the desktop detail panel.
+   The app's existing bottom padding leaves room when scrolling to the end. */
+@media(min-width:1150px){
+ .shell:has(.page-trades)~.floating{right:max(20px,calc((100vw - 1600px)/2 + 24px + min(27vw,360px)));bottom:20px}
+ .shell:has(.page-overview)~.floating{right:max(20px,calc((100vw - 1600px)/2 + 24px + min(30vw,360px)));bottom:20px}
+}

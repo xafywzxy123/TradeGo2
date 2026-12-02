@@ -59,4 +59,6 @@ for index,p in enumerate(all_pages,1):
     for word in words:
         x0,y0,x1,y1 = (float(word.attrib[k]) for k in ['xMin','yMin','xMax','yMax'])
         assert x0>=30 and x1<=pw-30 and y0>=20 and y1<=ph-15, f'Text outside safe page area {index}: {"".join(word.itertext())}'
-print('PASS: fully embedded Unicode font, rendered PDF text areas and all-page text bounds')
+    page_text = subprocess.check_output(['pdftotext','-f',str(index),'-l',str(index),path,'-'],text=True)
+    assert re.search(r'\b'+str(index)+r'\s*/\s*'+str(len(all_pages))+r'\b',page_text), f'Missing or wrong page number {index}'
+print('PASS: fully embedded Unicode font, rendered PDF text areas, all-page text bounds and page numbering')

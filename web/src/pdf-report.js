@@ -158,9 +158,11 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
   y=bottom-19;
   line('交易序号 · 起点为 0 · 最低 '+money(low)+' · 最高 '+money(high)+' · 期末 '+money(stats.net),9,muted);
   y-=7;
-  section('品种独立统计',39);
-  for(const g of symbolBreakdown(trades)){
-    const detail=g.count+' 笔 · PF '+formatFactor(g.profitFactor)+' · 盈亏比 '+payoff(g.payoffRatio)+' · 单笔期望 '+optionalMoney(g.expectancy);
+  const instruments=symbolBreakdown(trades);
+  const instrumentDetail=g=>g.count+' 笔 · PF '+formatFactor(g.profitFactor)+' · 盈亏比 '+payoff(g.payoffRatio)+' · 单笔期望 '+optionalMoney(g.expectancy);
+  section('品种独立统计',instruments.length?28+wrap(instrumentDetail(instruments[0]),9,bodyWidth-16).length*14:25);
+  for(const g of instruments){
+    const detail=instrumentDetail(g);
     const detailRows=wrap(detail,9,bodyWidth-16),height=23+detailRows.length*14;
     ensure(height+5);
     page.drawRectangle({x:left,y:y-height,width:bodyWidth,height,color:panel});
@@ -196,7 +198,7 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
   for(const r of review.tags)line(r.label+' '+r.count+' 笔',10);
   if(!review.tags.length)line('暂无错误标签',10);
   y-=9;
-  section('交易明细',90);
+  section('交易明细',105);
   let skipped=0;
   for(const [index,trade] of trades.entries()){
     const row=rows[index];
