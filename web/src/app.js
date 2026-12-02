@@ -385,6 +385,14 @@ function render() {
   bind('#refresh', () => refresh().catch(workspaceError));
   bind('#settings-refresh',()=>refresh().catch(workspaceError));
   bind('#settings-signout',()=>root.querySelector('#signout')?.click());
+  bind('#settings-clear-cache',()=>{
+    const userId=state.user.id;
+    openEditor('清理已同步缓存','<p>仅移除当前账户在本设备的可重新下载的账户、周期和策略快照；不删除云端记录、待同步交易、截图、登录信息或应用离线文件。</p><p>清理后请联网刷新同步再离线使用。存在待同步交易时禁止清理。</p>','确认清理',()=>{
+      if(state.user?.id!==userId)throw new Error('账户已切换，请重新操作。');
+      if(!navigator.onLine||offlineMode)throw new Error('请联网后再清理。');
+      return storeFor(userId).clearSyncedSnapshot();
+    },undefined,undefined,undefined,removed=>{render();notice(root.querySelector('main'),removed?'已清理本设备的已同步快照。联网刷新可重新下载。':'没有可清理的已同步快照。');},false);
+  });
   bind('#settings-password',()=>{
     openEditor('重置密码',`<p>将向当前账户邮箱 ${html(state.user.email)} 发送密码重置链接。请在邮件中完成验证。</p>`,'发送重置邮件',async()=>{
       unwrap(await client.auth.resetPasswordForEmail(state.user.email,{redirectTo}));
@@ -644,7 +652,7 @@ function renderSettings(account,entries){
  return '<div class="settings-grid"><section class="card settings-section"><h2>账户设置</h2>'+settingsRow('登录邮箱',state.user.email??'—')+settingsRow('交易账户',account.name)+settingsRow('账户默认初始资金',money(account.initial_capital)+' · USD',link('funds','资金管理'))+'</section>'+
  '<section class="card settings-section"><h2>显示设置</h2>'+settingsRow('主题','深色 · 固定')+settingsRow('语言','简体中文 · 固定')+settingsRow('结算货币','USD · 固定')+'</section>'+
  '<section class="card settings-section"><h2>交易设置</h2>'+settingsRow('交易品种','XAUUSD / BTCUSD / ETHUSD')+settingsRow('交易时间','MT5 UTC+2 · 固定')+settingsRow('交易周期','不限笔数 · 手动封存',link('funds','管理周期'))+'</section>'+
- '<section class="card settings-section"><h2>数据管理</h2>'+settingsRow('云端同步',sync,'<button id="settings-refresh">刷新同步</button>')+settingsRow('交易回收站','已删除交易可在未封存周期恢复',link('recycle','查看'))+settingsRow('PDF 交易报告','仅保留 PDF',link('reports','数据中心'))+'</section>'+
+ '<section class="card settings-section"><h2>数据管理</h2>'+settingsRow('云端同步',sync,'<button id="settings-refresh">刷新同步</button>')+settingsRow('本地已同步快照','手动清理；不删除待同步交易或应用文件','<button id="settings-clear-cache" '+(entries.length?'disabled':'')+'>清理缓存</button>')+settingsRow('交易回收站','已删除交易可在未封存周期恢复',link('recycle','查看'))+settingsRow('PDF 交易报告','仅保留 PDF',link('reports','数据中心'))+'</section>'+
  '<section class="card settings-section"><h2>安全设置</h2>'+settingsRow('密码管理','通过验证邮件重置','<button id="settings-password">重置密码</button>')+settingsRow('当前设备','退出仅结束本设备会话，不影响其他设备','<button id="settings-signout">退出登录</button>')+'</section>'+
  '<section class="card settings-section"><h2>应用信息</h2>'+settingsRow('应用版本','TradeGo 2.0')+settingsRow('应用更新','保留待同步交易，不需要清除浏览器数据','<button id="settings-update">检查更新</button>')+settingsRow('安装方式','浏览器菜单添加至主屏幕；支持时可直接安装')+'<div class="settings-install">'+pwaControls+'</div></section></div>';
 }
@@ -1085,7 +1093,7 @@ function installInstructions() {
   openEditor('安装 TradeGo', '<p>在 Safari 点分享，再点「添加到主屏幕」。</p>');
 }
 
-function openEditor(heading, body, actionLabel, action, secondary, secondaryLabel = '移入回收站', secondaryDescription = '这笔交易将从统计中移除，可以在回收站恢复。', afterSave) {
+function openEditor(heading, body, actionLabel, action, secondary, secondaryLabel = '移入回收站', secondaryDescription = '这笔交易将从统计中移除，可以在回收站恢复。', afterSave, refreshAfterSave=true) {
   dialog.classList.remove('trade-sheet','detail-sheet');
   dialog.innerHTML = `<form><div class="section-head"><h2 id="dialog-title">${heading}</h2>
     <button type="button" id="close-dialog" aria-label="关闭">×</button></div>
@@ -1101,7 +1109,7 @@ function openEditor(heading, body, actionLabel, action, secondary, secondaryLabe
     submit(form, async data => {
       const saved=await action(data);
       dialog.close();
-      await refresh().catch(workspaceError);
+      if(refreshAfterSave)await refresh().catch(workspaceError);
       if(afterSave)afterSave(saved);
     });
   };

@@ -50,14 +50,27 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
   const pageWidth=595.28,pageHeight=841.89,left=44,right=551.28,bodyWidth=right-left,bottomMargin=53;
   let page,y,context='';
   const tone=n=>Number(n)>0?positive:Number(n)<0?negative:muted;
-  const width=(value,size)=>font.widthOfTextAtSize(clean(value),size);
+  // Fontkit contextual substitutions can emit alternate full-width digit glyphs
+  // with a different ToUnicode mapping and PDF advance. Measure and paint the
+  // same isolated code points; don't let shaping of a long mixed run change it.
+  const advances=new Map();
+  function advance(c){
+    if(!advances.has(c))advances.set(c,font.widthOfTextAtSize(c,1));
+    return advances.get(c);
+  }
+  const width=(value,size)=>Array.from(clean(value)).reduce((sum,c)=>sum+advance(c)*size,0);
   function text(value,x,baseline,size=10,color=ink){
-    page.drawText(clean(value),{x,y:baseline,font,size,color});
+    let cursor=x;
+    for(const c of clean(value)){
+      if(c!==' ')page.drawText(c,{x:cursor,y:baseline,font,size,color});
+      cursor+=advance(c)*size;
+    }
   }
   function rule(x1,x2,baseline,color=border,thickness=.6){
     page.drawLine({start:{x:x1,y:baseline},end:{x:x2,y:baseline},color,thickness});
   }
   function wrap(value,size,maxWidth=bodyWidth){
+    maxWidth-=5; // Guard for glyph side bearings and renderer rounding.
     // Preserve contiguous ASCII amounts/identifiers when possible; never stretch text.
     const tokens=clean(value).match(/[!-~]+| +|[^\x20-\x7e]/gu)??[];
     const lines=[];let row='';

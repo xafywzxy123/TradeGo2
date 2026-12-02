@@ -60,5 +60,9 @@ for index,p in enumerate(all_pages,1):
         x0,y0,x1,y1 = (float(word.attrib[k]) for k in ['xMin','yMin','xMax','yMax'])
         assert x0>=30 and x1<=pw-30 and y0>=20 and y1<=ph-15, f'Text outside safe page area {index}: {"".join(word.itertext())}'
     page_text = subprocess.check_output(['pdftotext','-f',str(index),'-l',str(index),path,'-'],text=True)
-    assert re.search(r'\b'+str(index)+r'\s*/\s*'+str(len(all_pages))+r'\b',page_text), f'Missing or wrong page number {index}'
+    # Explicit glyph positioning may cause extractors to insert whitespace.
+    # Normalize whitespace only; wrong Unicode characters still fail.
+    normalized=re.sub(r'\s+','',page_text)
+    assert f'{index}/{len(all_pages)}' in normalized, f'Missing or wrong page number {index}'
+    assert 'TradeGo2.0' in normalized, f'Header/footer numeric character mapping failed on page {index}'
 print('PASS: fully embedded Unicode font, rendered PDF text areas, all-page text bounds and page numbering')

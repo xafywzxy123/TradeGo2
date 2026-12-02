@@ -10,6 +10,15 @@ export function offlineStore(storage, userId) {
       storage.setItem(prefix + 'workspace', JSON.stringify({ account, cycles, strategies }));
     },
     clearSnapshot: () => storage.removeItem(prefix + 'workspace'),
+    // Only this account's regenerable, server-confirmed metadata snapshot.
+    // Never touch auth, queues, other accounts, service workers or image data.
+    clearSyncedSnapshot: () => {
+      if(Object.keys(storage).some(key=>key.startsWith(tradePrefix)))throw new Error('存在待同步交易，请同步成功后再清理。');
+      const key=prefix+'workspace';
+      const existed=storage.getItem(key)!==null;
+      storage.removeItem(key);
+      return existed;
+    },
     list: () => Object.keys(storage).filter(key => key.startsWith(tradePrefix))
       .map(read).filter(Boolean).sort((a, b) => a.queuedAt.localeCompare(b.queuedAt)),
     put: entry => storage.setItem(tradePrefix + entry.id, JSON.stringify(entry)),

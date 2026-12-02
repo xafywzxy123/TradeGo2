@@ -381,6 +381,14 @@ try {
   await page.getByRole('button',{name:'设置',exact:true}).click();
   assert.equal(await page.locator('.settings-section').count(),6);
   await page.screenshot({path:'ui-screenshots/mobile-settings.png',fullPage:true});
+  await page.locator('#settings-clear-cache').click();
+  await page.getByRole('button',{name:'确认清理',exact:true}).click();
+  await page.getByText('已清理本设备的已同步快照。联网刷新可重新下载。',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(id=>localStorage.getItem('tradego2:offline:'+id+':workspace'),user.id),null);
+  assert.ok(await page.evaluate(()=>Boolean(localStorage.getItem('sb-bdzujkqrlfaafpqapwbo-auth-token'))));
+  await page.locator('#settings-refresh').click();
+  await page.waitForFunction(id=>Boolean(localStorage.getItem('tradego2:offline:'+id+':workspace')),user.id);
+  console.log('PASS: confirmed local snapshot cleanup, auth preserved and snapshot rebuilt online');
   await page.getByRole('button',{name:'更多',exact:true}).click();
   await page.getByRole('button',{name:'回收站',exact:true}).click();
   assert.equal(await page.locator('.recycle-item').count(),1);
@@ -472,11 +480,13 @@ try {
   assert.ok(pdf.getPageCount()>0);
   // Text extraction alone missed the Android missing-glyph regression.
   // Inspect embedded font metadata and rasterize the actual generated report.
-  execFileSync('python3',['tests/check-pdf-render.py',firstPdf.path],{stdio:'inherit'});
   await writeFile('ui-screenshots/sample-cycle-report.pdf',firstPdf.bytes);
   execFileSync('pdftoppm',['-r','120','-png',firstPdf.path,'ui-screenshots/sample-cycle-report'],{stdio:'inherit'});
+  execFileSync('python3',['tests/check-pdf-render.py',firstPdf.path],{stdio:'inherit'});
   const firstText = pdfText(firstPdf.path);
   assert.ok(firstText.includes('交易3笔·净盈亏$30.00'),'PDF total should count each trade only once');
+  assert.ok(firstText.includes('TradeGo2.0'),'header must retain ASCII digits');
+  assert.ok(firstText.includes('最大回撤$0.00'),'strategy drawdown digits must retain their Unicode values');
   assert.ok(firstText.includes('交易概览'));
   assert.ok(firstText.includes('交易明细'));
   await page.screenshot({path:'ui-screenshots/mobile-report-ready.png',fullPage:true});
@@ -533,13 +543,14 @@ try {
   await scope.selectOption('all');
   for(const box of await reportForm.locator('[name=stages]').all())await box.uncheck();
   const longReport=await download();
+  await writeFile('ui-screenshots/sample-long-report.pdf',longReport.bytes);
+  execFileSync('pdftoppm',['-r','96','-png',longReport.path,'ui-screenshots/sample-long-report'],{stdio:'inherit'});
   const longText=pdfText(longReport.path);
+  assert.equal((longText.match(/123456789\.01/g)||[]).length,75,'every long-note numeric token must survive extraction');
   assert.ok(longText.includes('END-OF-LONG-REVIEW'));
   assert.ok(longText.includes('（续）'));
   assert.equal(reportWrites.length,2,'all-cycle long report must not overwrite private cycle report');
   execFileSync('python3',['tests/check-pdf-render.py',longReport.path],{stdio:'inherit'});
-  await writeFile('ui-screenshots/sample-long-report.pdf',longReport.bytes);
-  execFileSync('pdftoppm',['-r','96','-png',longReport.path,'ui-screenshots/sample-long-report'],{stdio:'inherit'});
   console.log('PASS: PDF-only reports, unique trade totals, all/date/cycle scopes and mocked PDF overwrite/readback; long report pagination');
 
 } finally {

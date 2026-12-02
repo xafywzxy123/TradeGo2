@@ -134,3 +134,16 @@ test('stop history chronological display is separate from initial risk',()=>{
   assert.deepEqual(stopPayload('2505','2026-12-01T12:00',' note '),{stop_price:'2505',moved_at:'2026-12-01T10:00:00.000Z',note:'note'});
   assert.throws(()=>stopPayload('0','2026-12-01T12:00',''));
 });
+
+test('manual synced snapshot cleanup never deletes queues, auth, other account or unrelated keys',()=>{
+ const storage=memoryStorage(),first=offlineStore(storage,'owner'),other=offlineStore(storage,'other');
+ first.saveSnapshot({account:{id:'a'},cycles:[],strategies:[]});other.saveSnapshot({account:{id:'b'},cycles:[],strategies:[]});
+ storage.setItem('sb-auth-token','fixture');storage.setItem('image-pending','fixture');
+ first.put(entry('pending'));
+ assert.throws(()=>first.clearSyncedSnapshot(),/待同步/);
+ assert.ok(first.snapshot());assert.equal(first.list().length,1);
+ first.remove('pending');
+ assert.equal(first.clearSyncedSnapshot(),true);
+ assert.equal(first.snapshot(),null);assert.equal(first.clearSyncedSnapshot(),false);
+ assert.ok(other.snapshot());assert.equal(storage.getItem('sb-auth-token'),'fixture');assert.equal(storage.getItem('image-pending'),'fixture');
+});
