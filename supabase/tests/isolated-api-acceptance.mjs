@@ -67,6 +67,8 @@ try{
    const anon=make(key);
    assert((await anon.rpc('list_my_login_sessions')).error,'anonymous session list allowed');
    assert((await a.from('sessions').select('*')).error,'raw auth sessions exposed');
+   const {verifyImagePlan,verifyOptionalMail}=await import('./isolated-lifecycle-acceptance.mjs');
+   const cleanupArgs=await verifyImagePlan({a,other,fixture:fixtures[0],payload,ok});
    // Direct permanent delete is not supported by any current UI; must not bypass lifecycle.
    assert((await a.from('trades').delete().eq('id',tradeId)).error,'physical DELETE allowed');
    assert((await a.rpc('preview_trade_permanent_delete',{p_trade_id:tradeId,p_expected_version:(await read(a)).version})).error,'live trade preflight accepted');
@@ -102,6 +104,7 @@ try{
    assert.equal((await read(third)).review_notes,'device B','non-target own session affected');
    assert.equal((await read(a)).review_notes,'device B');
    assert.equal(ok(await a.rpc('list_my_login_sessions'),'list after revoke').some(s=>s.session_id===bTarget.session_id),false);
+   await verifyOptionalMail({a,admin,other,anon,fixture:fixtures[0],make,key,login,ok,clients});
    ok(await a.from('user_settings').update({optional_security_email:false}).eq('user_id',fixtures[0].id),'opt out');
    assert.equal(ok(await a.from('user_settings').select('optional_security_email').single(),'read preference').optional_security_email,false);
    assert.equal(ok(await other.from('user_settings').select('optional_security_email').single(),'other preference').optional_security_email,true);
@@ -115,6 +118,9 @@ try{
    assert.equal((await ok(await other.rpc('list_my_login_sessions'),'other account after revoke')).filter(r=>r.is_current).length,1);
    assert((await third.auth.refreshSession()).error,'other session refresh succeeded');
    console.log('PASS: candidate real own session listing, anonymous/raw table denial, other-session revocation, refresh denial, independent account');
+   ok(await a.rpc('archive_trading_cycle',{p_cycle_id:cycleId}),'archive cleanup fixture cycle');
+   assert((await a.rpc('preview_trade_image_cleanup',cleanupArgs)).error,'archived cleanup preview accepted');
+   console.log('PASS: archived image cleanup rejected');
    await import('./isolated-email-change.mjs').then(m=>m.verifyEmailChange({make,key,admin,fixture:fixtures[1],login,ok}));
  }
 }finally{

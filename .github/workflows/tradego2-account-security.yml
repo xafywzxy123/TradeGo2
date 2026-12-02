@@ -74,7 +74,7 @@ jobs:
                 ;;
             esac
           done
-          for test in release-security-gates trading-cycles cash-transactions mistake-tags review-settings trade-image-metadata storage-policies report-storage post-legacy-strategy-regression trade-review-fields trade-stop-history legacy-cleanup-data-gates; do
+          for test in release-security-gates trading-cycles cash-transactions mistake-tags review-settings trade-image-metadata storage-policies report-storage post-legacy-strategy-regression trade-review-fields trade-stop-history legacy-cleanup-data-gates restrict-direct-hard-delete; do
             echo "Verify $test"
             psql -X -v ON_ERROR_STOP=1 -f "supabase/tests/$test.sql"
           done
@@ -83,6 +83,7 @@ jobs:
           test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select count(*) from auth.users")" = 0
           echo "PASS: isolated full Supabase migration replay and SQL regression"
           psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/tests/account-session-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/tests/account-lifecycle-candidate.sql
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

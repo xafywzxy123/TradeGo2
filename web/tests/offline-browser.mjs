@@ -21,6 +21,7 @@ const cloud = new Map();
 const tags=[{id:'tag-a',name:'冲动交易',category:'执行纪律',is_active:true,version:1},{id:'tag-b',name:'旧标签',category:'执行纪律',is_active:false,version:1}];
 const cashRows=[];
 let insertRequests = 0;
+let optionalMail=true;
 const reportObjects = new Map();
 const reportWrites = [];
 const stops = new Map();
@@ -59,6 +60,10 @@ try {
     if (url.pathname.endsWith('/logout')) {
       assert.ok(['local','others'].includes(url.searchParams.get('scope')));
       return route.fulfill({status:204,body:''});
+    }
+    if(url.pathname.endsWith('/user_settings')){
+      if(request.method()==='PATCH')optionalMail=request.postDataJSON().optional_security_email;
+      return send({optional_security_email:optionalMail});
     }
     if (url.pathname.endsWith('/accounts')) return send([account]);
     if (url.pathname.endsWith('/trading_cycles')) return send([cycle]);
@@ -411,6 +416,15 @@ try {
   await page.getByText('其他会话退出请求成功；现有访问令牌可能在到期前仍有效。',{exact:true}).waitFor();
   assert.ok(await page.evaluate(()=>Boolean(localStorage.getItem('sb-bdzujkqrlfaafpqapwbo-auth-token'))));
   console.log('PASS: account session list, email request validation and other-session logout UI');
+  await page.locator('#settings-security-mail').click();
+  await page.getByLabel('接收可选安全邮件').uncheck();
+  await page.getByRole('button',{name:'保存偏好',exact:true}).click();
+  await page.getByText('偏好已保存；邮件发送尚未接入。',{exact:true}).waitFor();
+  assert.equal(optionalMail,false);
+  await page.locator('#settings-security-mail').click();
+  assert.equal(await page.getByLabel('接收可选安全邮件').isChecked(),false);
+  await page.getByRole('button',{name:'关闭',exact:true}).click();
+  console.log('PASS: optional security mail preference UI persists opt-out');
   await page.locator('#settings-clear-cache').click();
   await page.getByRole('button',{name:'确认清理',exact:true}).click();
   await page.getByText('已清理本设备的已同步快照。联网刷新可重新下载。',{exact:true}).waitFor();
