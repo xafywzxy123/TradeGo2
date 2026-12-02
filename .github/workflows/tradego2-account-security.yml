@@ -84,6 +84,7 @@ jobs:
           echo "PASS: isolated full Supabase migration replay and SQL regression"
           psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/tests/account-session-candidate.sql
           psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/tests/account-lifecycle-candidate.sql
+          psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/tests/durable-cleanup-candidate.sql
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

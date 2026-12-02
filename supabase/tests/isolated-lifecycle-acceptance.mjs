@@ -66,5 +66,7 @@ export async function verifyOptionalMail({a,admin,other,anon,fixture,make,key,lo
  assert.equal(ok(await admin.rpc('tradego_security_mail_recipient',{p_event:pending}),'late opt out'),null);
  assert.equal(ok(await admin.rpc('finish_tradego_security_mail',{p_event:pending,p_outcome:'sent'}),'cancelled cannot ack'),false);
  assert.equal(ok(await admin.rpc('claim_tradego_security_mail'),'queue drained'),null);
+ assert((await a.rpc('reconcile_stale_tradego_security_mail')).error,'client stale claim reconciliation allowed');
+ assert.equal(ok(await admin.rpc('reconcile_stale_tradego_security_mail'),'empty stale claims'),0);
  console.log('PASS: optional session notice local mail delivery, service-only worker, opt-out before event and before send, duplicate ack denial');
 }

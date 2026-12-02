@@ -122,6 +122,7 @@ try{
    assert((await a.rpc('preview_trade_image_cleanup',cleanupArgs)).error,'archived cleanup preview accepted');
    console.log('PASS: archived image cleanup rejected');
    await import('./isolated-email-change.mjs').then(m=>m.verifyEmailChange({make,key,admin,fixture:fixtures[1],login,ok}));
+   await import('./isolated-durable-cleanup.mjs').then(m=>m.verifyDurableCleanup({a,admin,other,anon,fixture:fixtures[0],account,payload,ok,make,key,login,clients}));
  }
 }finally{
  for(const c of clients)await c.auth.signOut({scope:'local'});
