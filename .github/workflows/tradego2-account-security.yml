@@ -67,6 +67,11 @@ jobs:
           supabase config validate
           supabase start --help
           supabase start
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
       - name: Replay repository SQL and run regression gates
         run: |
           set -euo pipefail
@@ -112,15 +117,11 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f supabase/ops/hold-health-check.sql
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/hold-monitoring-regression.sql
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/hold-reader-role-regression.sql
+          TRADEGO_ISOLATED_REPLAY=1 node supabase/tests/hold-snapshot-integration.mjs
           echo "PASS: all formal migrations replayed through SQL-only Cron; HOLD read-only assertion"
           test "$(psql -XAt -v ON_ERROR_STOP=1 -c 'select enabled from tradego_session_api.cleanup_control where singleton')" = f
           # Enable only in this disposable runner.
           psql -X -v ON_ERROR_STOP=1 -c 'update tradego_session_api.cleanup_control set enabled=true where singleton'
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: web/package-lock.json
       - name: Install locked API test dependencies
         working-directory: web
         run: npm ci --no-audit --no-fund
