@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
+import {interpretProbeResult} from '../ops/hold-external-probe.mjs';
 assert.equal(process.env.TRADEGO_ISOLATED_REPLAY,'1');
 assert.equal(process.env.PGHOST,'127.0.0.1');
 assert.equal(process.env.PGPORT,'54322');
@@ -46,7 +47,9 @@ try{
  COMMIT;`),'disposable reader setup');
  created=true;
  assert.equal(ok(reader('SELECT session_user=current_user AND current_user=\''+role+'\';'),'actual independent login'),'t');
- const rows=JSON.parse(ok(reader(`SELECT jsonb_agg(s ORDER BY job) FROM ${schema}.snapshot s;`),'restricted aggregate read'));
+ const probeResult=reader(`SELECT jsonb_agg(s ORDER BY job) FROM ${schema}.snapshot s;`);
+ const rows=JSON.parse(ok(probeResult,'restricted aggregate read'));
+ assert.equal(interpretProbeResult(probeResult).code,'MISSING');
  assert.deepEqual(rows.map(x=>x.job),['health','retention','watchdog']);
  for(const row of rows){
   assert.deepEqual(Object.keys(row).sort(),['checked_at','hold_safe','job','last_success','status']);
@@ -60,12 +63,16 @@ try{
   denied(reader(sql),'reader denied protected operation');
  }
  denied(reader('SELECT 1;',randomBytes(32).toString('hex')),'wrong credential denied');
+ const rotated=randomBytes(32).toString('hex');
+ ok(admin(`ALTER ROLE ${role} PASSWORD '${rotated}';`),'rotate disposable credential');
+ denied(reader('SELECT 1;'),'previous credential denied after rotation');
+ assert.equal(ok(reader('SELECT 1;',rotated),'rotated credential succeeds'),'1');
  ok(admin(`ALTER ROLE ${role} NOLOGIN;`),'disable disposable login');
- denied(reader('SELECT 1;'),'disabled credential denied');
+ denied(reader('SELECT 1;',rotated),'disabled credential denied');
 } finally {
  if(created){
   ok(admin(`BEGIN; DROP TABLE ${schema}.snapshot; DROP SCHEMA ${schema}; DROP ROLE ${role}; COMMIT;`),'fixture cleanup');
   assert.equal(ok(admin(`SELECT NOT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='${role}') AND to_regnamespace('${schema}') IS NULL;`),'cleanup verification'),'t');
  }
 }
-console.log('PASS: separate local password-authenticated reader; aggregate only, escalation/data/write denied, bad/disabled credential rejected, fixture removed');
+console.log('PASS: separate local password-authenticated reader; aggregate only, escalation/data/write denied, bad/rotated/disabled credential behavior verified, fixture removed');

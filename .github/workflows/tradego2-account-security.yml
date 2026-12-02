@@ -127,7 +127,7 @@ jobs:
         working-directory: web
         run: npm ci --no-audit --no-fund
       - name: Test maintenance entrypoint and mail error handling
-        run: node --test supabase/tests/maintenance-worker.test.mjs supabase/tests/hold-alert-evaluator.test.mjs
+        run: node --test supabase/tests/maintenance-worker.test.mjs supabase/tests/hold-alert-evaluator.test.mjs supabase/tests/hold-external-probe.test.mjs
       - name: Test actual isolated Auth, Storage and independent sessions
         env:
           TRADEGO_ISOLATED_REPLAY: '1'
