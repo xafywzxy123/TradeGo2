@@ -620,8 +620,13 @@ try {
   modern.final_net_pnl=beforeConcurrentPnl;
   console.log('PASS: changed financial snapshot aborts PDF before cloud upload');
   const firstPdf = await download();
-  const pdf = await PDFDocument.load(firstPdf.bytes);
+  const pdf = await PDFDocument.load(firstPdf.bytes,{updateMetadata:false});
   assert.ok(pdf.getPageCount()>0);
+  assert.match(pdf.getSubject(),/^TradeGo-report-source-v1:/);
+  const source=JSON.parse(pdf.getSubject().slice('TradeGo-report-source-v1:'.length));
+  assert.match(source.fingerprint,/^[a-f0-9]{64}$/);
+  assert.equal(source.scope.cycleId,cycle.id);
+  assert.equal(source.scope.revision,'report.pdf');
   // Text extraction alone missed the Android missing-glyph regression.
   // Inspect embedded font metadata and rasterize the actual generated report.
   await writeFile('ui-screenshots/sample-cycle-report.pdf',firstPdf.bytes);
@@ -632,6 +637,7 @@ try {
   assert.ok(firstText.includes('TradeGo2.0'),'header must retain ASCII digits');
   assert.ok(firstText.includes('最大回撤$0.00'),'strategy drawdown digits must retain their Unicode values');
   assert.ok(firstText.includes('交易概览'));
+  assert.ok(firstText.includes('来源指纹：'+source.fingerprint.slice(0,16)));
   assert.ok(firstText.includes('交易明细'));
   await page.screenshot({path:'ui-screenshots/mobile-report-ready.png',fullPage:true});
   assert.ok(firstText.includes(expectedNames));
@@ -663,6 +669,9 @@ try {
 
   // Re-generate with changed mock data; the same private object key must be overwritten.
   modern.final_net_pnl=26;
+  await page.getByRole('button',{name:'载入云端最新 PDF'}).click();
+  await reportForm.getByText('数据已变化，报告已过时，请重新生成',{exact:true}).waitFor();
+  assert.equal(reportWrites.length,1,'reading stale report does not overwrite it');
   const priorReportForm = await reportForm.elementHandle();
   await page.getByRole('button',{name:'刷新',exact:true}).click();
   await page.waitForFunction(el => !el.isConnected, priorReportForm);

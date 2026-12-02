@@ -3,6 +3,7 @@ import { client, unwrap, readStopHistory, readWorkspace } from './data.js';
 import {readImages,imageStage} from './images.js';
 import {assertReportSnapshot,reportDetailsSignature} from './snapshot.js';
 import { serverInput } from './metrics.js';
+import {makeReportSource,reportSourceStatus} from './report-source.js';
 
 export function reportTrades(workspace, scope, cycleId, start, end) {
   return workspace.trades.filter(trade => {
@@ -31,6 +32,23 @@ export async function verifyReportSnapshot(workspace,trades,selectedStages,detai
  const currentDetails=await readReportDetails(trades,selectedStages);
  const currentWorkspace=await readWorkspace();
  assertReportSnapshot(workspace,currentWorkspace,details,currentDetails);
+}
+// Read-only check: the PDF may be historical, never claim freshness on error.
+export async function checkCycleReportSource(file,cycleId){
+ try{
+  const {readPdfSource}=await import('./pdf-report.js');
+  const stored=await readPdfSource(file);
+  if(!stored)return 'unknown';
+  if(stored.scope.kind!=='cycle'||stored.scope.cycleId!==cycleId)return 'stale';
+  const revision=await cycleReportRevision(cycleId);
+  if(stored.scope.revision!==revision)return 'stale';
+  const workspace=await readWorkspace();
+  const trades=reportTrades(workspace,'cycle',cycleId);
+  const details=await readReportDetails(trades,stored.scope.stages);
+  await verifyReportSnapshot(workspace,trades,stored.scope.stages,details);
+  await assertReportRevision(cycleId,revision);
+  return reportSourceStatus(stored,await makeReportSource(workspace,details,{kind:'cycle',cycleId,revision,stages:stored.scope.stages}));
+ }catch{return 'unknown';}
 }
 export function exportRows(trades, workspace) {
   const cycles = new Map(workspace.cycles.map(c => [c.id, c.name || '周期 ' + c.cycle_number]));

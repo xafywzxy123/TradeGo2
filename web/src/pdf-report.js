@@ -5,6 +5,7 @@ import { client, unwrap } from './data.js';
 import { imageStage, stages } from './images.js';
 import { money, serverInput, tradeSequence, fromCents } from './metrics.js';
 import {chronologyStats,chronologyReason,percentText,streakText} from './chronology.js';
+import {encodeReportSource,decodeReportSource} from './report-source.js';
 import { stopTimeline } from './stop-history.js';
 import { disciplineFields, reviewTextFields, reviewStatusLabel, reviewBreakdown } from './review.js';
 import { strategyBreakdown, symbolBreakdown, tradeStatistics } from './analytics.js';
@@ -31,10 +32,15 @@ async function toJpeg(blob) {
   }
 }
 
-export async function makePdf({ label, trades, rows, capital = null, strategies = [], tags = [], selectedStages, details, progress }) {
+export async function readPdfSource(file){
+  const pdf=await PDFDocument.load(await file.arrayBuffer(),{updateMetadata:false});
+  return decodeReportSource(pdf.getSubject());
+}
+export async function makePdf({ label, trades, rows, capital = null, strategies = [], tags = [], selectedStages, details, source, progress }) {
   const response = await fetch(fontUrl);
   if (!response.ok) throw new Error('无法加载 PDF 中文字体。');
   const pdf = await PDFDocument.create();
+  if(source)pdf.setSubject(encodeReportSource(source));
   pdf.registerFontkit(fontkit);
   // Embed the complete static TrueType font. Some mobile PDF renderers omit
   // glyphs from fontkit-generated CJK subsets even when text extraction works.
@@ -131,6 +137,7 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
   newPage();
   line('交易报告 · '+label,23,ink);
   line('生成时间：'+serverInput(new Date().toISOString()).replace('T',' ')+' · UTC+2',9,muted);
+  if(source)line('来源指纹：'+source.fingerprint.slice(0,16)+'（完整指纹见 PDF 元数据）',9,muted);
   y-=6;
   section('交易概览',135);
   cardGrid([

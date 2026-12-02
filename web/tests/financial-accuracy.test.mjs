@@ -198,3 +198,26 @@ test('trade RPC compares both expected row version and original strategy links; 
  assert.deepEqual(strategySaveArgs({},null,[],'new').p_expected_strategy_ids,[]);
  assert.throws(()=>strategySaveArgs({}, {version:7},[],'x'),SnapshotChangedError);
 });
+
+import {makeReportSource,encodeReportSource,decodeReportSource,reportSourceStatus} from '../src/report-source.js';
+test('report provenance is stable under ordering changes and detects financial/attachment/epoch changes',async()=>{
+ const ws=snapshotFixture(),details={x:{stops:[{id:'h',version:1}],images:[]}};
+ const scope={kind:'cycle',cycleId:'c',revision:'report.pdf',stages:['exit','entry']};
+ const before=await makeReportSource(ws,details,scope);
+ assert.match(before.fingerprint,/^[a-f0-9]{64}$/);
+ assert.deepEqual(decodeReportSource(encodeReportSource(before)),before);
+ const next=structuredClone(ws);next.trades.reverse();next.trades[1].strategy_ids.reverse();
+ assert.equal(reportSourceStatus(before,await makeReportSource(next,details,{...scope,stages:['entry','exit']})),'matched');
+ next.trades[1].final_net_pnl='1.01';
+ assert.equal(reportSourceStatus(before,await makeReportSource(next,details,scope)),'stale');
+ const changed=structuredClone(details);changed.x.stops[0].version++;
+ assert.equal(reportSourceStatus(before,await makeReportSource(ws,changed,scope)),'stale');
+ assert.equal(reportSourceStatus(before,await makeReportSource(ws,details,{...scope,revision:'report-00000000-0000-4000-8000-000000000123.pdf'})),'stale');
+});
+test('legacy/malformed report metadata is unknown, never verified',async()=>{
+ assert.equal(decodeReportSource(undefined),null);
+ assert.equal(decodeReportSource('older PDF'),null);
+ assert.equal(decodeReportSource('TradeGo-report-source-v1:{"scope":{"kind":"cycle","cycleId":"c","revision":"../../x","stages":[]},"fingerprint":"'+'a'.repeat(64)+'"}'),null);
+ assert.equal(reportSourceStatus(null,null),'unknown');
+ await assert.rejects(()=>makeReportSource(snapshotFixture(),{}, {kind:'all',stages:['invalid']}));
+});

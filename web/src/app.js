@@ -7,7 +7,8 @@ import { stopTimeline, stopPayload } from './stop-history.js';
 import { disciplineFields, reviewTextFields, reviewPayload, reviewStatusLabel, reviewBreakdown } from './review.js';
 import { offlineStore, syncQueuedTrades, assertCycleSealReady } from './offline.js';
 import { bindPwaControls, pwaControls, checkAppUpdate } from './install.js';
-import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport, cycleReportRevision, assertReportRevision, samePdfBytes, previewPdf, sharePdf, readReportDetails, verifyReportSnapshot } from './reports.js';
+import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport, cycleReportRevision, assertReportRevision, samePdfBytes, previewPdf, sharePdf, readReportDetails, verifyReportSnapshot, checkCycleReportSource } from './reports.js';
+import {makeReportSource,sourceStatusText} from './report-source.js';
 import {SnapshotChangedError} from './snapshot.js';
 import { calendarDays, groupTrades, shiftMonth, strategyBreakdown, strategyIdsOf, symbolBreakdown, tradeDay, tradeStatistics } from './analytics.js';
 import { imageStage, readImages, signImages, stages, uploadImage, validateImage } from './images.js';
@@ -871,6 +872,8 @@ function bindReports(cycle) {
       if(!stillHere())return;
       await verifyReportSnapshot(workspace,trades,selectedStages,details);
       if(!stillHere())return;
+      const source=await makeReportSource(workspace,details,{kind:scope,cycleId:cycle?.id,revision,start,end,stages:selectedStages});
+      if(!stillHere())return;
       const filename = 'TradeGo-' + (scope === 'cycle' ? 'cycle-' + cycle.cycle_number : scope === 'date' ? start + '_' + end : 'all');
       notice(form, '正在生成 PDF…');
       const label = scope === 'cycle' ? title(cycle) : scope === 'date' ? start + ' 至 ' + end : '全部周期';
@@ -885,7 +888,7 @@ function bindReports(cycle) {
         ending: Number(freshCycle.ending_capital ?? curves(freshCycle.initial_capital, trades, workspace.cash.filter(c => c.cycle_id === cycle.id)).at(-1).equity),
         archived: freshCycle.status === 'archived',
       } : null;
-      const { file, skipped } = await makePdf({ label, trades, rows, capital, strategies: workspace.strategies, tags: workspace.tags, selectedStages, details,
+      const { file, skipped } = await makePdf({ label, trades, rows, capital, strategies: workspace.strategies, tags: workspace.tags, selectedStages, details, source,
         progress: (current,total) => notice(form, '正在处理交易截图 ' + current + '/' + total + '…'),
       });
       if(!stillHere())return;
@@ -927,7 +930,8 @@ function bindReports(cycle) {
     load.disabled=true;
     try{
       const file=await readCycleReport(userId,cycle.id);
-      if(stillHere()){showFile(file,'TradeGo-cycle-'+cycle.cycle_number+'.pdf','云端最近生成报告（可能与当前数据不同）');notice(form,'已载入本周期最新 PDF。');}
+      const status=await checkCycleReportSource(file,cycle.id);
+      if(stillHere()){showFile(file,'TradeGo-cycle-'+cycle.cycle_number+'.pdf','云端最近生成报告 · '+sourceStatusText(status));notice(form,status==='matched'?'已载入本周期最新 PDF。':sourceStatusText(status),status!=='matched');}
     }catch{if(stillHere())notice(form,'无法载入云端报告，请先生成报告。',true);}
     finally{load.disabled=false;}
   };
@@ -937,9 +941,11 @@ function bindReports(cycle) {
     try {
       const file=await readCycleReport(userId,cycle.id);
       if(!stillHere())return;
-      showFile(file,'TradeGo-cycle-'+cycle.cycle_number+'.pdf','云端最近生成报告（可能与当前数据不同）');
+      const status=await checkCycleReportSource(file,cycle.id);
+      if(!stillHere())return;
+      showFile(file,'TradeGo-cycle-'+cycle.cycle_number+'.pdf','云端最近生成报告 · '+sourceStatusText(status));
       downloadFile(file, 'TradeGo-cycle-' + cycle.cycle_number + '.pdf');
-      notice(form, '已下载本周期最新 PDF。');
+      notice(form,status==='matched'?'已下载本周期最新 PDF。':'已下载历史报告。'+sourceStatusText(status),status!=='matched');
     } catch (error) {
       notice(form, '无法下载本周期 PDF。请先生成报告，或刷新后重试。', true);
     } finally {
