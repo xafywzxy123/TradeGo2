@@ -141,7 +141,7 @@ try {
       const args=request.postDataJSON();assert.equal(args.p_confirm,'PERMANENT_DELETE');
       const row=cloud.get(args.p_trade_id);assert(row?.deleted_at);assert.equal(row.version,args.p_expected_version);
       cleanupJobs=[{trade_id:row.id,cycle_id:row.cycle_id,state:'locked',attempts:0,created_at:new Date().toISOString()}];
-      return send({trade_id:row.id,state:'locked',final_delete_enabled:false});
+      return route.abort('failed'); // server committed the fixture lock; response lost
     }
     if(url.pathname.endsWith('/rpc/archive_trading_cycle')){archiveRequests++;return route.fulfill({status:409,json:{message:'Archive is forbidden in this read-only fixture'}});}
     if (url.pathname.endsWith('/accounts')) return send([account]);
@@ -800,12 +800,17 @@ try {
   await page.getByRole('button',{name:'确认永久删除',exact:true}).click();
   await page.getByText('删除任务已受理，尚未完成。请刷新删除任务查看结果。',{exact:true}).waitFor();
   assert.equal(cleanupJobs.length,1);
-  assert.equal(cleanupLockRequests,1,'only one explicitly confirmed fixture task');
+  assert.equal(cleanupLockRequests,1,'lost response resolved without repeating the destructive request');
   assert.deepEqual(forbiddenRequests,[],'client never invokes finalizer or mail worker');
   assert.equal(await page.locator('[data-recycle-check]').isDisabled(),true);
   assert.equal(await page.locator('[data-delete-preview]').count(),0);
   await page.screenshot({path:'ui-screenshots/mobile-cleanup-task.png',fullPage:true});
-  console.log('PASS: disabled deletion default, typed confirmation, task acceptance and locked recycle UI');
+  console.log('PASS: disabled deletion default, typed confirmation, lost acknowledgement reconciled, locked recycle UI');
+  const completedId=cleanupJobs[0].trade_id;
+  cloud.delete(completedId);cleanupJobs[0].state='completed';cleanupJobs[0].completed_at=new Date().toISOString();
+  await page.locator('#cleanup-refresh').click();
+  await page.getByText('数据库删除完成 · 残留复查中',{exact:true}).waitFor();
+  assert.equal(await page.locator('[data-recycle-check][value="'+completedId+'"]').count(),0);
   // New trade selection supports multiple batches, classification and removal.
   await page.getByRole('button',{name:'首页',exact:true}).click();
   await page.locator('.floating').click();

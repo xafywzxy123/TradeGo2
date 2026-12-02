@@ -181,3 +181,16 @@ test('detail screenshot task never creates a second trade and retains failures',
  assert.equal((await syncQueuedTrades(withAttachmentRemoval(store,binary),()=>write(async id=>assert.equal(id,'original')))).size,0);
  assert.equal(bundles.size,0);assert.equal(store.list().length,0);
 });
+
+import {submitCleanup,cleanupStatusText,validCleanupJob} from '../src/cleanup-status.js';
+test('lost cleanup acknowledgement resolved by read-only status without repeating destructive request',async()=>{
+ const trade={id:'t',cycle_id:'c'},job={trade_id:'t',cycle_id:'c',state:'locked'};
+ let attempts=0;
+ const accepted=await submitCleanup({trade,lock:async()=>{attempts++;throw Error('lost response');},status:async()=>({jobs:[job]})});
+ assert.equal(accepted,job);assert.equal(attempts,1);
+ assert.equal(cleanupStatusText(accepted),'等待清理');
+ assert.equal(validCleanupJob({...job,cycle_id:'other'},'t','c'),false);
+ await assert.rejects(()=>submitCleanup({trade,lock:async()=>{attempts++;throw Error('offline');},status:async()=>({jobs:[{...job,cycle_id:'other'}]})}),/尚未确认/);
+ assert.equal(attempts,2);
+ assert.match(cleanupStatusText({state:'completed'}),/残留复查/);
+});

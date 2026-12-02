@@ -14,6 +14,7 @@ import { calendarDays, groupTrades, shiftMonth, strategyBreakdown, strategyIdsOf
 import { imageStage, readImages, signImages, stages, uploadQueuedImage, validateImage } from './images.js';
 import {attachmentStore,persistAttachedTrade,persistImageAddition,reconcileAttachedTrades,syncAttachedTrade,withAttachmentRemoval,withAttachmentLock} from './attachment-queue.js';
 import {newImageFields,bindNewImages} from './new-image-picker.js';
+import {submitCleanup,cleanupStatusText} from './cleanup-status.js';
 import { client, readStopHistory, writeStopHistory, deleteStopHistory, readTradeTags, readWorkspace, recoveryLanding, redirectTo, emailChangeLanding, emailChangeRedirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade, writeTradeWithStrategies, writeQueuedTrade } from './data.js';
 import { cashDelta, cashCents, usdCents, sumCents, fromCents, compareTrades, FinancialDataError, curves, money, serverInput, serverTime, summarize } from './metrics.js';
 
@@ -199,12 +200,12 @@ async function refresh() {
   try {
     if (!navigator.onLine) throw new Error('当前离线。');
     workspace = await readWorkspace();
-    workspace.cleanupJobs=[];workspace.cleanupEnabled=false;
+    workspace.cleanupJobs=[];workspace.cleanupEnabled=false;workspace.cleanupStatusKnown=false;
     try{
       const cleanup=await client.rpc('my_trade_cleanup_status');
       if(!cleanup.error&&Array.isArray(cleanup.data?.jobs)){
         workspace.cleanupJobs=cleanup.data.jobs;
-        workspace.cleanupEnabled=cleanup.data.enabled===true;
+        workspace.cleanupEnabled=cleanup.data.enabled===true;workspace.cleanupStatusKnown=true;
       }
     }catch{/* Older API/network: read-only preview remains, never enable deletion. */}
   } catch (error) {
@@ -317,7 +318,7 @@ function render() {
   const recycleRows=trades.filter(t=>t.deleted_at&&(state.recycleScope==='all'||t.cycle_id===state.recycleScope)&&(!state.recycleSymbol||t.symbol_code===state.recycleSymbol)&&[t.symbol_code,t.review_notes,t.entry_reason,t.exit_reason].some(v=>String(v??'').toLowerCase().includes(state.recycleSearch.trim().toLowerCase()))).sort((a,b)=>Date.parse(b.deleted_at)-Date.parse(a.deleted_at));
   const cleanupJobs=state.workspace.cleanupJobs??[];
   const cleanupLocked=t=>cleanupJobs.some(j=>j.trade_id===t.id&&j.state!=='completed');
-  const canRestore=t=>!cleanupLocked(t)&&cycles.some(c=>c.id===t.cycle_id&&c.status==='active');
+  const canRestore=t=>state.workspace.cleanupStatusKnown===true&&!cleanupLocked(t)&&cycles.some(c=>c.id===t.cycle_id&&c.status==='active');
   state.recycleSelected=state.recycleSelected.filter(id=>recycleRows.some(t=>t.id===id&&canRestore(t)));
   const filtered=[...live].sort((a,b)=>compareTrades(b,a)).filter(t=>(!state.tradeFrom||(tradeDay(t)&&tradeDay(t)>=state.tradeFrom))&&(!state.tradeTo||(tradeDay(t)&&tradeDay(t)<=state.tradeTo))&&(!state.tradeSymbol||t.symbol_code===state.tradeSymbol)&&(!state.tradeDirection||t.direction===state.tradeDirection)&&(!state.tradeResult||resultName(t.final_net_pnl)===state.tradeResult)&&(!state.tradeSearch||[t.symbol_code,t.review_notes,t.entry_reason,t.exit_reason].some(v=>String(v??'').toLowerCase().includes(state.tradeSearch.toLowerCase()))));
   const filteredStats=tradeStatistics(filtered);
@@ -367,7 +368,7 @@ function render() {
   });
   root.querySelectorAll('[data-trade]').forEach(button => button.onclick = () => {
     const trade=trades.find(t=>t.id===button.dataset.trade);if(!trade)return;
-    if(recycled&&cleanupLocked(trade)){notice(root.querySelector('main'),'该交易正在永久删除流程中，不可恢复或编辑。请查看删除任务。');return;}
+    if(recycled&&(!state.workspace.cleanupStatusKnown||cleanupLocked(trade))){notice(root.querySelector('main'),'该交易正在永久删除流程中，不可恢复或编辑。请查看删除任务。');return;}
     if(recycled)tradeEditor(trade,true);
     else if(state.page==='trades'&&matchMedia('(min-width:1150px)').matches){state.tradeSelected=trade.id;render();}
     else tradeDetail(trade);
@@ -432,7 +433,7 @@ function render() {
   bind('#settings-signout',()=>root.querySelector('#signout')?.click());
   bind('#settings-clear-cache',()=>{
     const userId=state.user.id;
-    openEditor('清理已同步缓存','<p>仅移除当前账户在本设备的可重新下载的账户、周期和策略快照；不删除云端记录、待同步交易、截图、登录信息或应用离线文件。</p><p>清理后请联网刷新同步再离线使用。存在待同步交易时禁止清理。</p>','确认清理',()=>{
+    openEditor('清理已同步缓存','<p>仅移除当前账户在本设备的可重新下载的账户、周期和策略快照；不删除云端记录、待同步交易、截图、登录信息或应用离线文件。</p><p>清理后请联网刷新同步再离线使用。存在待同步交易时禁止清理。</p>','确认清理',async()=>{
       if(state.user?.id!==userId)throw new Error('账户已切换，请重新操作。');
       if(!navigator.onLine||offlineMode)throw new Error('请联网后再清理。');
       await withAttachmentLock(userId,()=>reconcileAttachedTrades(storeFor(userId),attachmentStore(userId)));
@@ -529,12 +530,11 @@ function render() {
         if(form.get('confirm_delete')!=='永久删除'||!form.has('devices_synced'))throw Error('请完整输入永久删除并确认同步状态。');
         await withAttachmentLock(owner,()=>reconcileAttachedTrades(storeFor(owner),attachmentStore(owner)));
         if(state.user?.id!==owner||offlineMode||!navigator.onLine||storeFor(owner).list().length)throw Error('请联网并完成待同步交易后再操作。');
-        const result=unwrap(await client.rpc('lock_my_trade_cleanup',{p_trade_id:trade.id,p_expected_version:trade.version,p_confirm:'PERMANENT_DELETE'}));
-        if(result.trade_id!==trade.id||!['locked','cleaning','retry','verified'].includes(result.state))throw Error('任务结果未确认，请刷新删除任务状态。');
+        const result=await submitCleanup({trade,lock:()=>client.rpc('lock_my_trade_cleanup',{p_trade_id:trade.id,p_expected_version:trade.version,p_confirm:'PERMANENT_DELETE'}).then(unwrap),status:()=>client.rpc('my_trade_cleanup_status').then(unwrap)});
         return result;
       },undefined,undefined,undefined,result=>{
         if(state.user?.id!==owner)return;
-        notice(root.querySelector('main'),'删除任务已受理，尚未完成。请刷新删除任务查看结果。');
+        notice(root.querySelector('main'),result.state==='completed'?'数据库删除已完成；服务器仍会复查残留文件。':'删除任务已受理，尚未完成。请刷新删除任务查看结果。');
       });
     }catch(e){if(sameDialog())openEditor('永久删除检查','<p>检查暂不可用、记录版本已变化或周期已封存。请刷新后重试。没有删除数据。</p>',null,null);}
   });
@@ -543,7 +543,9 @@ function render() {
     if(!rows.length)return;
     openEditor('批量恢复交易','<p>恢复 '+rows.length+' 笔交易，并重新纳入所属周期统计。仅恢复当前仍允许修改的交易。逐笔执行，可能部分成功。</p>','确认恢复',async()=>{
       let success=0;const errors=[];
-      for(const trade of rows){try{await writeTrade({deleted_at:null},trade);success++;}catch(e){errors.push(e.message||'恢复失败');}}
+      const status=unwrap(await client.rpc('my_trade_cleanup_status'));
+      if(!Array.isArray(status?.jobs))throw Error('无法确认删除任务状态，未恢复任何交易。');
+      for(const trade of rows){try{if(status.jobs.some(j=>j.trade_id===trade.id))throw Error('永久删除任务已受理，不能恢复。');await writeTrade({deleted_at:null},trade);success++;}catch(e){errors.push(e.message||'恢复失败');}}
       return {success,errors};
     },undefined,undefined,undefined,result=>{
       state.recycleSelected=[];render();
@@ -805,10 +807,10 @@ function renderRecycle(rows,cycles,total,canRestore,cleanupJobs=[]){
  const selected=new Set(state.recycleSelected),available=rows.filter(canRestore);
  const filters='<section class="card recycle-filters"><div class="section-head"><h2>已删除交易</h2><span class="muted">共 '+total+' 笔</span></div><p class="muted chart-note">删除不计入统计；恢复后重新纳入所属周期。已封存周期仅可查看。</p><div class="filters"><label>周期<select id="recycle-scope"><option value="all">全部周期</option>'+cycles.map(c=>'<option value="'+html(c.id)+'" '+(state.recycleScope===c.id?'selected':'')+'>'+html(title(c))+'</option>').join('')+'</select></label><label>品种<select id="recycle-symbol"><option value="">全部品种</option>'+symbols.map(s=>'<option '+(state.recycleSymbol===s?'selected':'')+'>'+s+'</option>').join('')+'</select></label><label>搜索<input id="recycle-search" type="search" value="'+html(state.recycleSearch)+'" placeholder="品种或备注"></label></div>'+
  '<div class="recycle-actions"><button id="recycle-all" '+(!available.length?'disabled':'')+'>选择可恢复项</button><button id="recycle-clear" '+(!selected.size?'disabled':'')+'>取消选择</button><button id="recycle-restore" class="primary" '+(!selected.size?'disabled':'')+'>恢复所选 ('+selected.size+')</button></div></section>';
- const labels={locked:'等待清理',cleaning:'正在清理',retry:'待重试',verified:'等待最终核验',completed:'数据库删除完成 · 残留复查中'};
- const jobs='<section class="card"><div class="section-head"><h2>永久删除任务</h2><button id="cleanup-refresh">刷新任务状态</button></div><p class="muted chart-note">'+(state.workspace.cleanupEnabled?'提交后不可撤销；以服务器状态为准。':'永久删除执行入口未开启。')+'</p>'+(cleanupJobs.length?'<ul class="catalog">'+cleanupJobs.map(j=>'<li><div><strong>'+html(labels[j.state]??'未知状态')+'</strong><p class="muted">交易 '+html(String(j.trade_id).slice(0,8))+' · 尝试 '+html(j.attempts)+' 次 · '+dateText(j.created_at)+'</p></div></li>').join('')+'</ul>':'<p class="muted">暂无已查询的删除任务。</p>')+'</section>';
+ const statusKnown=state.workspace.cleanupStatusKnown===true;
+ const jobs='<section class="card"><div class="section-head"><h2>永久删除任务</h2><button id="cleanup-refresh">刷新任务状态</button></div><p class="muted chart-note">'+(!statusKnown?'无法确认服务器删除状态，已暂停恢复及永久删除操作，请刷新。':state.workspace.cleanupEnabled?'提交后不可撤销；以服务器状态为准。':'永久删除执行入口未开启。')+'</p>'+(cleanupJobs.length?'<ul class="catalog">'+cleanupJobs.map(j=>'<li><div><strong>'+html(cleanupStatusText(j))+'</strong><p class="muted">交易 '+html(String(j.trade_id).slice(0,8))+' · 尝试 '+html(j.attempts)+' 次 · '+dateText(j.created_at)+'</p></div></li>').join('')+'</ul>':'<p class="muted">暂无已查询的删除任务；状态不可用不代表没有任务。</p>')+'</section>';
  const items=rows.map(t=>{const active=canRestore(t),cycle=cycles.find(c=>c.id===t.cycle_id),locked=cleanupJobs.find(j=>j.trade_id===t.id&&j.state!=='completed');
- return '<article class="card recycle-item"><div class="section-head"><label class="check recycle-check"><input type="checkbox" data-recycle-check value="'+html(t.id)+'" '+(selected.has(t.id)?'checked':'')+' '+(!active?'disabled':'')+'><span class="symbol-icon symbol-'+html(t.symbol_code)+'">'+symbolMark(t.symbol_code)+'</span><strong>'+html(t.symbol_code)+'</strong></label><strong class="'+pnlTone(t.final_net_pnl)+'">'+money(t.final_net_pnl)+'</strong></div><div class="recycle-meta"><span>'+html(cycle?title(cycle):'未知周期')+' · '+(locked?(labels[locked.state]??'删除处理中'):(active?'可恢复':'已封存 · 只读'))+'</span><span>'+(t.direction==='long'?'做多':'做空')+'</span></div><p class="muted">平仓 '+dateText(t.closed_at)+'<br>删除 '+dateText(t.deleted_at)+' · UTC+2</p>'+(t.review_notes?'<p class="library-description">'+html(t.review_notes)+'</p>':'')+(locked?'':'<button data-trade="'+html(t.id)+'" class="row-action">'+(active?'查看及恢复':'查看')+'</button>')+(active?'<button type="button" data-delete-preview="'+html(t.id)+'" class="row-action danger">永久删除检查</button>':'')+'</article>';}).join('');
+ return '<article class="card recycle-item"><div class="section-head"><label class="check recycle-check"><input type="checkbox" data-recycle-check value="'+html(t.id)+'" '+(selected.has(t.id)?'checked':'')+' '+(!active?'disabled':'')+'><span class="symbol-icon symbol-'+html(t.symbol_code)+'">'+symbolMark(t.symbol_code)+'</span><strong>'+html(t.symbol_code)+'</strong></label><strong class="'+pnlTone(t.final_net_pnl)+'">'+money(t.final_net_pnl)+'</strong></div><div class="recycle-meta"><span>'+html(cycle?title(cycle):'未知周期')+' · '+(locked?cleanupStatusText(locked):(active?'可恢复':!statusKnown?'状态未确认 · 只读':'已封存 · 只读'))+'</span><span>'+(t.direction==='long'?'做多':'做空')+'</span></div><p class="muted">平仓 '+dateText(t.closed_at)+'<br>删除 '+dateText(t.deleted_at)+' · UTC+2</p>'+(t.review_notes?'<p class="library-description">'+html(t.review_notes)+'</p>':'')+(locked?'':'<button data-trade="'+html(t.id)+'" class="row-action">'+(active?'查看及恢复':'查看')+'</button>')+(active?'<button type="button" data-delete-preview="'+html(t.id)+'" class="row-action danger">永久删除检查</button>':'')+'</article>';}).join('');
  return jobs+filters+(rows.length?'<div class="recycle-grid">'+items+'</div>':'<section class="card empty">没有符合条件的已删除交易</section>');
 }
 function renderDataCenter(cycle,trades,cycles,entries){
@@ -1405,7 +1407,11 @@ function tradeEditor(trade, recycled = false) {
   if (recycled) {
     openEditor('恢复交易', `<p>${html(trade.symbol_code)} · ${money(trade.final_net_pnl)}</p>
       <p>${active ? '恢复后，交易会重新计入本期统计。' : '该周期已封存，交易已锁定。'}</p>${trade.review_notes?`<p>${html(trade.review_notes)}</p>`:''}${tradeSummary(trade)}`,
-      '恢复交易', active ? () => writeTrade({ deleted_at: null }, trade) : null);
+      '恢复交易', active&&workspace.cleanupStatusKnown===true ? async()=>{
+        const status=unwrap(await client.rpc('my_trade_cleanup_status'));
+        if(!Array.isArray(status?.jobs)||status.jobs.some(j=>j.trade_id===trade.id))throw Error('删除任务状态未确认或已经受理，不能恢复。请刷新。');
+        return writeTrade({deleted_at:null},trade);
+      } : null);
     return;
   }
   const selectedStrategies = new Set(strategyIdsOf(trade));

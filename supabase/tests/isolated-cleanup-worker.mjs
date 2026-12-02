@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {runCleanupPass} from '../workers/trade-cleanup.mjs';
+import {tradeStatistics} from '../../web/src/analytics.js';
+import {curves} from '../../web/src/metrics.js';
 export async function verifyCleanupWorker({a,admin,other,anon,fixture,account,payload,ok}){
  assert.equal(process.env.TRADEGO_ISOLATED_REPLAY,'1');
  const cycle=ok(await a.rpc('create_trading_cycle',{p_account_id:account.id,p_capital_mode:'reset',p_initial_capital:100}),'worker cycle');
@@ -13,6 +15,12 @@ export async function verifyCleanupWorker({a,admin,other,anon,fixture,account,pa
  ok(await a.storage.from('trade-reports').upload(report,pdf,{contentType:'application/pdf'}),'report upload');
  ok(await a.from('trade_images').insert({trade_id:tradeId,storage_path:path,file_name:'fixture.png'}),'image metadata');
  ok(await a.from('trades').update({deleted_at:new Date().toISOString()}).eq('id',tradeId),'recycle fixture');
+ const financial=async()=>{
+  const trades=ok(await a.from('trades').select('id,final_net_pnl::text,r_multiple::text,closed_at,created_at,deleted_at').eq('cycle_id',cycleId),'financial rows').filter(t=>!t.deleted_at);
+  const cash=ok(await a.from('cash_transactions').select('id,type,amount::text,occurred_at').eq('cycle_id',cycleId).is('deleted_at',null),'cash rows');
+  return {ids:trades.map(t=>t.id).sort(),stats:tradeStatistics(trades),equity:curves('100.00',trades,cash).at(-1),cash};
+ };
+ const baseline=await financial();assert.deepEqual(baseline.ids,[unrelatedId]);
  const row=ok(await a.from('trades').select('version').eq('id',tradeId).single(),'version');
  const args={p_trade_id:tradeId,p_expected_version:row.version,p_confirm:'PERMANENT_DELETE'};
  assert((await anon.rpc('my_trade_cleanup_status')).error);
@@ -29,6 +37,8 @@ export async function verifyCleanupWorker({a,admin,other,anon,fixture,account,pa
  assert(results.some(j=>j.trade_id===tradeId&&j.state==='completed'),'worker did not finish');
  assert.equal(ok(await a.rpc('my_trade_cleanup_status'),'completed task').jobs.find(j=>j.trade_id===tradeId).state,'completed');
  assert.equal(ok(await a.from('trades').select('id').eq('id',tradeId),'deleted row').length,0);
+ assert.deepEqual(await financial(),baseline,'hard delete must not subtract PnL twice or alter other trades or cash');
+ console.log('PASS: permanent recycle deletion leaves live financial aggregates and equity unchanged');
  assert((await admin.storage.from('trade-images').download(path)).error);
  assert((await admin.storage.from('trade-reports').download(report)).error);
  assert.deepEqual(Buffer.from(await ok(await a.storage.from('trade-images').download(otherPath),'unrelated object').arrayBuffer()),png);
