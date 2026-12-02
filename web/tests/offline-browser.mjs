@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { readFile, readdir, rename, mkdir } from 'node:fs/promises';
+import { readFile, readdir, rename, mkdir, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { PDFDocument } from 'pdf-lib';
 
@@ -430,8 +430,13 @@ try {
   // Text extraction alone missed the Android missing-glyph regression.
   // Inspect embedded font metadata and rasterize the actual generated report.
   execFileSync('python3',['tests/check-pdf-render.py',firstPdf.path],{stdio:'inherit'});
+  await writeFile('ui-screenshots/sample-cycle-report.pdf',firstPdf.bytes);
+  execFileSync('pdftoppm',['-r','120','-png',firstPdf.path,'ui-screenshots/sample-cycle-report'],{stdio:'inherit'});
   const firstText = pdfText(firstPdf.path);
   assert.ok(firstText.includes('交易3笔·净盈亏$30.00'),'PDF total should count each trade only once');
+  assert.ok(firstText.includes('交易概览'));
+  assert.ok(firstText.includes('交易明细'));
+  await page.screenshot({path:'ui-screenshots/mobile-report-ready.png',fullPage:true});
   assert.ok(firstText.includes(expectedNames));
   assert.ok(firstText.includes('单笔期望$10.00'));
   assert.ok(firstText.includes('盈亏比3.50:1'));
@@ -476,7 +481,23 @@ try {
   await reportForm.getByRole('button',{name:'下载本周期最新 PDF'}).click();
   const latest = await latestEvent;
   assert.ok(pdfText(await latest.path()).includes('交易3笔·净盈亏$31.00'));
-  console.log('PASS: PDF-only reports, unique trade totals, all/date/cycle scopes and mocked PDF overwrite/readback');
+  // Long Chinese/ASCII review content exercises continuation labels, wrapping and multiple pages.
+  modern.review_notes=('测试长复盘记录 XAUUSD 123456789.01 USD，风险保护与纪律执行。').repeat(75)+' END-OF-LONG-REVIEW';
+  const reportBeforeLong=await reportForm.elementHandle();
+  await page.getByRole('button',{name:'刷新',exact:true}).click();
+  await page.waitForFunction(el=>!el.isConnected,reportBeforeLong);
+  await reportForm.waitFor({state:'visible'});
+  await scope.selectOption('all');
+  for(const box of await reportForm.locator('[name=stages]').all())await box.uncheck();
+  const longReport=await download();
+  const longText=pdfText(longReport.path);
+  assert.ok(longText.includes('END-OF-LONG-REVIEW'));
+  assert.ok(longText.includes('（续）'));
+  assert.equal(reportWrites.length,2,'all-cycle long report must not overwrite private cycle report');
+  execFileSync('python3',['tests/check-pdf-render.py',longReport.path],{stdio:'inherit'});
+  await writeFile('ui-screenshots/sample-long-report.pdf',longReport.bytes);
+  execFileSync('pdftoppm',['-r','96','-png',longReport.path,'ui-screenshots/sample-long-report'],{stdio:'inherit'});
+  console.log('PASS: PDF-only reports, unique trade totals, all/date/cycle scopes and mocked PDF overwrite/readback; long report pagination');
 
 } finally {
   try{for(const path of hiddenAssets)await rename(path+'.test-hidden',path);}

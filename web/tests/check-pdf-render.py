@@ -47,4 +47,16 @@ with tempfile.TemporaryDirectory() as tmp:
         assert dark>=max(3,(x1-x0)*(y1-y0)*0.015), 'Missing rendered ink: '+label
         checked+=1
     assert checked>=10, 'Insufficient visible words checked'
-print('PASS: fully embedded Unicode font, rendered PDF text areas')
+# Check every generated page, not only page 1. Preserve the existing raster
+# check above for the missing-glyph regression; inspect actual page renders via CI artifacts.
+all_bbox = subprocess.check_output(['pdftotext','-bbox',path,'-'])
+all_pages = ET.fromstring(all_bbox).findall('.//{*}page')
+assert all_pages, 'No report pages'
+for index,p in enumerate(all_pages,1):
+    words = p.findall('.//{*}word')
+    assert len(words)>=12, f'Unexpected blank page {index}'
+    pw,ph = float(p.attrib['width']),float(p.attrib['height'])
+    for word in words:
+        x0,y0,x1,y1 = (float(word.attrib[k]) for k in ['xMin','yMin','xMax','yMax'])
+        assert x0>=30 and x1<=pw-30 and y0>=20 and y1<=ph-15, f'Text outside safe page area {index}: {"".join(word.itertext())}'
+print('PASS: fully embedded Unicode font, rendered PDF text areas and all-page text bounds')

@@ -661,12 +661,12 @@ function renderDataCenter(cycle,trades,cycles,entries){
  return '<section class="card data-hero"><div class="section-head"><h2>云端数据概览</h2><span class="library-status active-status">私有账户</span></div>'+metricCards([['正式交易',live.length],['交易周期',cycles.length],['待同步',entries.length,entries.length?'negative':'']],'data-metrics')+'<p class="muted chart-note">Supabase 云同步 · PDF 文件私有存储。不同周期的报告独立保存；本周期重新生成覆盖最新版。</p><div class="data-links"><button data-page="recycle">交易回收站 ›</button><button data-page="settings">同步与账户设置 ›</button></div></section>'+renderReports(cycle);
 }
 function renderReports(cycle) {
-  return `<section class="card"><div class="section-head"><h2>PDF 交易报告</h2></div>
-    <form id="report-form"><div class="fields">
+  return `<section class="card report-card"><div class="section-head"><h2>PDF 交易报告</h2><span class="library-status">PDF · USD</span></div>
+    <p class="muted chart-note">完整统计、真实盈亏曲线、交易明细及复盘，支持选择截图。</p><form id="report-form"><div class="report-layout"><div class="report-options"><div class="fields">
       <label>范围<select name="scope">
         ${cycle ? '<option value="cycle">当前周期</option>' : ''}
         <option value="all">全部周期</option><option value="date">自定义日期</option></select></label>
-      <p class="muted">格式：PDF</p>
+      <p class="muted">时间：MT5 UTC+2</p>
     </div><div id="report-dates" class="fields" hidden>
       <label>开始日期 · UTC+2<input name="start" type="date" disabled required></label>
       <label>结束日期 · UTC+2<input name="end" type="date" disabled required></label>
@@ -674,10 +674,10 @@ function renderReports(cycle) {
     <fieldset id="report-images"><legend>PDF 包含的截图</legend><div class="tag-options">
       ${Object.entries(stages).map(([id,label]) => `<label class="check"><input type="checkbox" name="stages"
         value="${id}" ${['entry','exit'].includes(id) ? 'checked' : ''}>${label}</label>`).join('')}
-    </div></fieldset>
-    <p role="status"></p><div class="cycle-actions">
+    </div></fieldset></div><aside class="report-controls"><h3>生成报告</h3><p class="muted chart-note">当前周期保存云端最新版本；全部周期和日期范围仅下载。</p>
+    <p role="status"></p><div class="cycle-actions report-buttons">
       <button type="submit" class="primary">生成并下载</button>
-      ${cycle ? '<button type="button" id="latest-report">下载本周期最新 PDF</button><button type="button" id="load-report">载入云端最新 PDF</button>' : ''}</div>
+      ${cycle ? '<button type="button" id="latest-report">下载本周期最新 PDF</button><button type="button" id="load-report">载入云端最新 PDF</button>' : ''}</div></aside></div>
       <section id="pdf-ready" hidden><p id="pdf-ready-label" class="muted"></p><div class="cycle-actions">
         <button type="button" id="preview-pdf">预览 PDF</button><button type="button" id="share-pdf">分享 PDF</button><button type="button" id="download-pdf">下载 PDF</button>
       </div><p class="muted">分享的是 PDF 文件；不公开云端报告链接。不支持系统分享的设备会下载文件。</p></section>
