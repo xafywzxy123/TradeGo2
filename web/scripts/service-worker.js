@@ -6,14 +6,15 @@ const shell = new URL('index.html', scope).href;
 const entryAssets = new Set(files.map(file => new URL(file, scope).href));
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(files)));
+  event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(files.map(file=>new Request(new URL(file,scope),{cache:'reload'})))));
 });
 
 self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter(key => key.startsWith(prefix) && key !== cacheName)
-      .map(key => caches.delete(key)));
+    // Keep one previous release for still-open tabs; do not touch user storage.
+    const previous = keys.filter(key => key.startsWith(prefix) && key !== cacheName);
+    await Promise.all(previous.slice(0,-1).map(key => caches.delete(key)));
     await self.clients.claim();
   })());
 });
@@ -29,13 +30,23 @@ self.addEventListener('fetch', event => {
   if (request.mode === 'navigate' && (url.pathname === scope.pathname || url.href.split('?')[0] === shell)) {
     event.respondWith((async()=>{
       const cached=()=>caches.open(cacheName).then(c=>c.match(shell));
-      if(self.navigator.onLine===false){const hit=await cached();if(hit)return hit;}
-      try{return await fetch(request);}catch{return (await cached())??Response.error();}
+      // The active shell and its lazy chunks must belong to the same release.
+      const hit=await cached();
+      if(hit)return hit;
+      try{return await fetch(request,{cache:'reload'});}catch{return Response.error();}
     })());
     return;
   }
-  if (entryAssets.has(url.href)) {
-    event.respondWith((async () =>
-      (await (await caches.open(cacheName)).match(request)) ?? fetch(request))());
+  if (entryAssets.has(url.href) || url.pathname.startsWith(new URL('assets/',scope).pathname)) {
+    event.respondWith((async () => {
+      const active = await (await caches.open(cacheName)).match(request);
+      if(active)return active;
+      // Only inspect this project's versioned caches for older hashed assets.
+      for(const key of (await caches.keys()).filter(k=>k.startsWith(prefix)&&k!==cacheName).reverse()){
+        const previous=await (await caches.open(key)).match(request);
+        if(previous)return previous;
+      }
+      return fetch(request);
+    })());
   }
 });

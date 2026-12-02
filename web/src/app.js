@@ -2,7 +2,7 @@ import './style.css';
 import { stopTimeline, stopPayload } from './stop-history.js';
 import { disciplineFields, reviewTextFields, reviewPayload, reviewStatusLabel, reviewBreakdown } from './review.js';
 import { offlineStore, syncQueuedTrades } from './offline.js';
-import { bindPwaControls, pwaControls } from './install.js';
+import { bindPwaControls, pwaControls, checkAppUpdate } from './install.js';
 import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport, samePdfBytes, previewPdf, sharePdf } from './reports.js';
 import { calendarDays, groupTrades, shiftMonth, strategyBreakdown, strategyIdsOf, symbolBreakdown, tradeDay, tradeStatistics } from './analytics.js';
 import { imageStage, readImages, signImages, stages, uploadImage, validateImage } from './images.js';
@@ -501,7 +501,12 @@ function bindReports(cycle) {
       const filename = 'TradeGo-' + (scope === 'cycle' ? 'cycle-' + cycle.cycle_number : scope === 'date' ? start + '_' + end : 'all');
       notice(form, '正在生成 PDF…');
       const label = scope === 'cycle' ? title(cycle) : scope === 'date' ? start + ' 至 ' + end : '全部周期';
-      const { makePdf } = await import('./pdf-report.js');
+      let makePdf;
+      try { ({makePdf} = await import('./pdf-report.js')); }
+      catch {
+        checkAppUpdate().catch(()=>{});
+        throw new Error('PDF 模块加载失败，可能是应用版本更新或网络异常。请联网，关闭并重新打开 TradeGo；如显示「更新应用」，先更新再生成。无需清除浏览器数据。');
+      }
       const capital = scope === 'cycle' ? {
         initial: Number(cycle.initial_capital),
         ending: Number(cycle.ending_capital ?? curves(cycle.initial_capital, trades, workspace.cash.filter(c => c.cycle_id === cycle.id)).at(-1).equity),

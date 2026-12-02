@@ -86,4 +86,18 @@ jobs:
           PREVIEW_URL: ${{ steps.publish.outputs.page_url }}
         run: |
           curl --fail --silent --show-error --retry 6 --retry-delay 5 --retry-all-errors "${PREVIEW_URL%/}/manifest.webmanifest" | grep -q TradeGo
-          curl --fail --silent --show-error --retry 6 --retry-delay 5 --retry-all-errors "${PREVIEW_URL%/}/sw.js" | grep -q tradego2-shell
+          curl --fail --silent --show-error --retry 6 --retry-delay 5 --retry-all-errors "${PREVIEW_URL%/}/sw.js" -o /tmp/tradego2-sw.js
+          grep -q tradego2-shell /tmp/tradego2-sw.js
+          python3 - <<'PY'
+          import json,re,subprocess,os
+          text=open('/tmp/tradego2-sw.js').read()
+          files=json.loads(re.search(r'^const files = (.*);
+,text,re.M).group(1))
+          assert any(re.search(r'/pdf-report-.*\.js
+,f) for f in files)
+          assert any(f.endswith('.ttf') for f in files)
+          for f in files:
+              assert f.startswith('./') and '..' not in f
+              subprocess.run(['curl','--fail','--silent','--show-error','--retry','6','--retry-delay','5','--retry-all-errors',os.environ['PREVIEW_URL'].rstrip('/')+'/'+f[2:],'-o','/dev/null'],check=True)
+          print('PASS: published release includes every precached asset')
+          PY

@@ -105,6 +105,12 @@ try {
   await page.getByRole('button',{name:'登录',exact:true}).click();
   await page.getByRole('button',{name:'记一笔'}).waitFor();
   await page.waitForFunction(()=>Boolean(navigator.serviceWorker.controller));
+  const cachedPdf=await page.evaluate(async()=>{
+    const keys=(await caches.keys()).filter(k=>k.startsWith('tradego2-shell:'));
+    const urls=(await Promise.all(keys.map(async k=>(await (await caches.open(k)).keys()).map(r=>r.url)))).flat();
+    return {module:urls.some(u=>/\/pdf-report-.*\.js$/.test(u)),font:urls.some(u=>/\.ttf$/.test(u))};
+  });
+  assert.deepEqual(cachedPdf,{module:true,font:true},'lazy PDF module and font must be in the installed release cache');
   await page.waitForFunction(id => Boolean(localStorage.getItem('tradego2:offline:' + id + ':workspace')), user.id);
   await context.setOffline(true);
   await page.reload();
@@ -221,6 +227,9 @@ try {
     console.log('PASS: independent browser context receives synchronized trade and local sign-out preserves first context');
   }finally{await secondContext.close();}
 
+  // Simulate a newer Pages deployment removing the old lazy assets after installation.
+  // Installed release must still serve its own PDF module and font from CacheStorage.
+  await context.route(/\/assets\/(?:pdf-report-.*\.js|.*\.ttf)$/,route=>route.abort('failed'));
   // Export real browser-generated files, not mocked file bytes. Only the cloud API is mocked.
   strategies[1].is_active = false;
   for (const row of cloud.values()) {

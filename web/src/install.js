@@ -1,6 +1,11 @@
 let installPrompt;
 let waitingWorker;
 let reloading = false;
+let registration;
+export async function checkAppUpdate(){
+  if(registration && navigator.onLine) await registration.update();
+  return Boolean(registration?.waiting);
+}
 const standalone = () => window.matchMedia('(display-mode: standalone)').matches || navigator.standalone;
 const appleMobile = () => /iPad|iPhone|iPod/.test(navigator.userAgent) ||
   (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -55,12 +60,17 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
       refreshControls();
     }
   });
-  navigator.serviceWorker.register(new URL('./sw.js', location.href)).then(registration => {
+  navigator.serviceWorker.register(new URL('./sw.js', location.href),{updateViaCache:'none'}).then(reg => {
+    registration=reg;
     function checkWaiting() {
       waitingWorker = navigator.serviceWorker.controller ? registration.waiting : null;
       refreshControls();
     }
     checkWaiting();
+    document.addEventListener('visibilitychange',()=>{
+      if(!document.hidden)checkAppUpdate().catch(()=>{});
+    });
+    window.addEventListener('online',()=>checkAppUpdate().catch(()=>{}));
     registration.addEventListener('updatefound', () => {
       registration.installing?.addEventListener('statechange', checkWaiting);
     });
