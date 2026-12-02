@@ -384,15 +384,29 @@ try {
   assert.equal(await page.locator('[data-day="2026-11-01"]').count(),1);
   await page.getByRole('button',{name:'下个月',exact:true}).click();
   await page.locator('[data-day="2026-12-01"]').waitFor();
+  async function checkFloatingClearance(width){
+    const info=await page.evaluate(()=>{
+      const fab=document.querySelector('#new-trade'),main=document.querySelector('main'),nav=document.querySelector('.app-nav');
+      if(!fab||!main||!nav)return null;
+      const a=fab.getBoundingClientRect(),b=main.getBoundingClientRect(),n=nav.getBoundingClientRect();
+      const overlap=(x,y)=>x.left<y.right&&x.right>y.left&&x.top<y.bottom&&x.bottom>y.top;
+      return {fixed:getComputedStyle(fab).position==='fixed',mainOverlap:overlap(a,b),navOverlap:overlap(a,n),visible:a.left>=0&&a.right<=innerWidth&&a.top>=0&&a.bottom<=innerHeight};
+    });
+    assert.ok(info?.fixed&&info.visible,'floating add must remain visible at '+width);
+    assert.equal(info.navOverlap,false,'floating action overlaps navigation at '+width);
+    if(width>=768)assert.equal(info.mainOverlap,false,'floating action overlaps desktop/tablet content at '+width);
+  }
   for(const width of [320,390,820,1280]){
     await page.setViewportSize({width,height:844});
     await page.getByRole('button',{name:'首页',exact:true}).click();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'dashboard overflow at '+width);
+    await checkFloatingClearance(width);
     if(width===820)await page.screenshot({path:'ui-screenshots/tablet-dashboard.png',fullPage:true});
     if(width===1280)await page.screenshot({path:'ui-screenshots/desktop-dashboard.png',fullPage:true});
     await page.getByRole('button',{name:'交易记录',exact:true}).first().click();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'trades overflow at '+width);
-    if(width===1280){await page.locator('[data-trade="'+modern.id+'"]').click();await page.locator('#side-detail').waitFor();await page.screenshot({path:'ui-screenshots/desktop-trades.png',fullPage:true});}
+    await checkFloatingClearance(width);
+    if(width===1280){await page.locator('[data-trade="'+modern.id+'"]').click();await page.locator('#side-detail').waitFor();await checkFloatingClearance(width);await page.screenshot({path:'ui-screenshots/desktop-trades.png',fullPage:true});}
     await page.getByRole('button',{name:'分析',exact:true}).click();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'analytics overflow at '+width);
     if(width===820)await page.screenshot({path:'ui-screenshots/tablet-analytics.png',fullPage:true});
