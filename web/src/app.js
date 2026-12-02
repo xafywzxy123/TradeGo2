@@ -2,7 +2,7 @@ import './style.css';
 import { offlineStore, syncQueuedTrades } from './offline.js';
 import { bindPwaControls, pwaControls } from './install.js';
 import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport } from './reports.js';
-import { calendarDays, groupTrades, shiftMonth, strategyBreakdown, strategyIdsOf, tradeDay, tradeStatistics } from './analytics.js';
+import { calendarDays, groupTrades, shiftMonth, strategyBreakdown, strategyIdsOf, symbolBreakdown, tradeDay, tradeStatistics } from './analytics.js';
 import { imageStage, readImages, signImages, stages, uploadImage, validateImage } from './images.js';
 import { client, readTradeTags, readWorkspace, recoveryLanding, redirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade, writeTradeWithStrategies, writeQueuedTrade } from './data.js';
 import { cashDelta, curves, money, serverInput, serverTime, summarize } from './metrics.js';
@@ -232,7 +232,7 @@ function render() {
   const recycled = state.page === 'recycle';
   const flows = cash.filter(c => c.cycle_id === cycle?.id);
   const points = curves(cycle?.initial_capital ?? account.initial_capital, live, flows);
-  const metric = summarize(live);
+  const metric = tradeStatistics(live);
   const tabs = { overview: '概览', trades: '交易记录', analytics: '交易统计', calendar: '交易日历', reports: '导出报告', funds: '资金管理', library: '策略与标签', recycle: '回收站' };
   const strategyScope = (state.allAnalytics ? trades.filter(t => !t.deleted_at) : live).filter(t =>
     !state.analyticsSymbol || t.symbol_code === state.analyticsSymbol);
@@ -257,7 +257,8 @@ function render() {
       ${[['初始资金',money(cycle?.initial_capital ?? account.initial_capital)],['当前权益',money(cycle?.ending_capital ?? points.at(-1).equity)],
         ['净盈亏',money(metric.net)],['胜率',metric.winRate == null ? '—' : (100 * metric.winRate).toFixed(1) + '%'],
         ['盈利因子',metric.profitFactor == null ? '—' : metric.profitFactor === Infinity ? '∞' : metric.profitFactor.toFixed(2)],
-        ['平均 R',metric.meanR == null ? '—' : metric.meanR.toFixed(2)]]
+        ['平均 R',metric.meanR == null ? '—' : metric.meanR.toFixed(2)],
+        ['总交易',live.length],['盈亏比',metric.payoffRatio == null ? '—' : metric.payoffRatio.toFixed(2) + ':1']]
         .map(([label, value]) => `<section class="card metric"><span>${label}</span><strong>${value}</strong></section>`).join('')}</div>
       <section class="card chart"><div class="section-head"><h2>资金曲线</h2><div class="legend"><span>交易盈亏</span><span>含资金流水</span></div></div>
       ${points.length < 2 ? '<div class="empty">录入交易或资金流水后显示曲线</div>' : '<canvas id="chart" role="img" aria-label="资金曲线图"></canvas>'}</section>` : ''}
@@ -360,7 +361,7 @@ function renderAnalytics(trades, strategies, period, all, symbol, strategy, stra
       ['总交易',trades.length], ['净盈亏',money(summary.net)], ['胜率',rate(summary.winRate)],
       ['盈利因子',summary.profitFactor == null ? '—' : summary.profitFactor === Infinity ? '∞' : summary.profitFactor.toFixed(2)],
       ['平均 R',summary.meanR == null ? '—' : summary.meanR.toFixed(2)], ['均盈',optionalMoney(summary.averageWin)],
-      ['均亏',optionalMoney(summary.averageLoss)], ['单笔期望',optionalMoney(summary.expectancy)],
+      ['均亏',optionalMoney(summary.averageLoss)], ['盈亏比',summary.payoffRatio == null ? '—' : summary.payoffRatio.toFixed(2) + ':1'], ['单笔期望',optionalMoney(summary.expectancy)],
       ['最大回撤',trades.length ? money(summary.drawdown) : '—'],
     ].map(([label,value]) => `<section class="card metric"><span>${label}</span><strong>${value}</strong></section>`).join('')}</div>
     <section class="card"><div class="section-head"><h2>分组净盈亏</h2>
@@ -371,7 +372,17 @@ function renderAnalytics(trades, strategies, period, all, symbol, strategy, stra
         `<div class="bar-row"><time>${group.key}</time><div class="bar-track" aria-hidden="true">
         <span class="${group.net < 0 ? 'loss-bar' : ''}" style="width:${max ? Math.abs(group.net) / max * 100 : 0}%"></span></div>
         <span class="${group.net < 0 ? 'negative' : group.net > 0 ? 'positive' : ''}">${money(group.net)}</span><small>${group.count} 笔</small></div>`).join('')}</div>`
-        : '<div class="empty">没有可分组的交易</div>'}</section>${renderStrategyBreakdown(strategyScope, strategies)}`;
+        : '<div class="empty">没有可分组的交易</div>'}</section>${renderSymbolBreakdown(trades)}${renderStrategyBreakdown(strategyScope, strategies)}`;
+}
+
+function renderSymbolBreakdown(trades) {
+  const groups = symbolBreakdown(trades);
+  return `<section class="card"><div class="section-head"><h2>品种独立统计</h2></div>
+    <p class="muted">跟随当前统计筛选，每笔交易仅计入一个品种。</p>
+    ${groups.length ? `<ul class="catalog">${groups.map(g => `<li><div><strong>${html(g.symbol)}</strong>
+      <p class="muted">${g.count} 笔 · 胜率 ${g.winRate == null ? '—' : (100*g.winRate).toFixed(1)+'%'} · PF ${g.profitFactor === Infinity ? '∞' : g.profitFactor?.toFixed(2) ?? '—'}</p>
+      <p class="muted">盈亏比 ${g.payoffRatio == null ? '—' : g.payoffRatio.toFixed(2)+':1'} · 平均 R ${g.meanR?.toFixed(2) ?? '—'} · 最大回撤 ${money(g.drawdown)}</p>
+      </div><strong class="${g.net > 0 ? 'positive' : g.net < 0 ? 'negative' : ''}">${money(g.net)}</strong></li>`).join('')}</ul>` : '<div class="empty">暂无品种统计</div>'}</section>`;
 }
 
 function renderStrategyBreakdown(trades, strategies) {
@@ -382,7 +393,7 @@ function renderStrategyBreakdown(trades, strategies) {
     ${groups.length ? `<ul class="catalog">${groups.map(g => `<li><div>
       <strong>${html(g.name)}${g.inactive ? '（已停用）' : ''}</strong>
       <p class="muted">${g.count} 笔 · 胜率 ${g.winRate == null ? '—' : (100*g.winRate).toFixed(2)+'%'}</p>
-      <p class="muted">PF ${ratio(g.profitFactor)} · 平均 R ${ratio(g.meanR)} · 最大回撤 ${money(g.drawdown)}</p>
+      <p class="muted">PF ${ratio(g.profitFactor)} · 盈亏比 ${g.payoffRatio == null ? '—' : g.payoffRatio.toFixed(2)+':1'} · 平均 R ${ratio(g.meanR)} · 最大回撤 ${money(g.drawdown)}</p>
       <p class="muted">均盈 ${g.averageWin == null ? '—' : money(g.averageWin)} · 均亏 ${g.averageLoss == null ? '—' : money(g.averageLoss)} · 期望 ${g.expectancy == null ? '—' : money(g.expectancy)}</p>
       </div><strong class="${g.net > 0 ? 'positive' : g.net < 0 ? 'negative' : ''}">${money(g.net)}</strong></li>`).join('')}</ul>` : '<div class="empty">暂无策略统计</div>'}</section>`;
 }
@@ -453,7 +464,12 @@ function bindReports(cycle) {
       notice(form, '正在生成 PDF…');
       const label = scope === 'cycle' ? title(cycle) : scope === 'date' ? start + ' 至 ' + end : '全部周期';
       const { makePdf } = await import('./pdf-report.js');
-      const { file, skipped } = await makePdf({ label, trades, rows, strategies: workspace.strategies, selectedStages:values.getAll('stages'),
+      const capital = scope === 'cycle' ? {
+        initial: Number(cycle.initial_capital),
+        ending: Number(cycle.ending_capital ?? curves(cycle.initial_capital, trades, workspace.cash.filter(c => c.cycle_id === cycle.id)).at(-1).equity),
+        archived: cycle.status === 'archived',
+      } : null;
+      const { file, skipped } = await makePdf({ label, trades, rows, capital, strategies: workspace.strategies, selectedStages:values.getAll('stages'),
         progress: (current,total) => notice(form, '正在处理交易截图 ' + current + '/' + total + '…'),
       });
       let saved = false;

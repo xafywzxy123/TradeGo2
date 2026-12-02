@@ -4,7 +4,7 @@ import fontUrl from '@expo-google-fonts/noto-sans-sc/400Regular/NotoSansSC_400Re
 import { client, unwrap } from './data.js';
 import { imageStage, readImages, stages } from './images.js';
 import { money } from './metrics.js';
-import { strategyBreakdown, tradeStatistics } from './analytics.js';
+import { strategyBreakdown, symbolBreakdown, tradeStatistics } from './analytics.js';
 
 async function toJpeg(blob) {
   const url = URL.createObjectURL(blob);
@@ -28,7 +28,7 @@ async function toJpeg(blob) {
   }
 }
 
-export async function makePdf({ label, trades, rows, strategies = [], selectedStages, progress }) {
+export async function makePdf({ label, trades, rows, capital = null, strategies = [], selectedStages, progress }) {
   const response = await fetch(fontUrl);
   if (!response.ok) throw new Error('无法加载 PDF 中文字体。');
   const pdf = await PDFDocument.create();
@@ -72,6 +72,39 @@ export async function makePdf({ label, trades, rows, strategies = [], selectedSt
   line('交易 ' + trades.length + ' 笔 · 净盈亏 ' + money(stats.net) + ' · 最大回撤 ' + money(stats.drawdown));
   line('胜率 ' + (stats.winRate == null ? '—' : (100 * stats.winRate).toFixed(1) + '%') +
     ' · 盈利因子 ' + factor + ' · 平均 R ' + (stats.meanR?.toFixed(2) ?? '—'));
+  const optionalMoney = value => value == null ? '—' : money(value);
+  const payoff = value => value == null ? '—' : value.toFixed(2) + ':1';
+  line('均盈 ' + optionalMoney(stats.averageWin) + ' · 均亏 ' + optionalMoney(stats.averageLoss) + ' · 盈亏比 ' + payoff(stats.payoffRatio));
+  line('单笔期望 ' + optionalMoney(stats.expectancy) + ' · 盈 ' + stats.wins + ' / 亏 ' + stats.losses + ' / 保本 ' + stats.breakeven);
+  if (capital) line('初始资金 ' + money(capital.initial) + ' · ' + (capital.archived ? '结束资金 ' : '当前权益 ') + money(capital.ending));
+  y -= 10;
+  ensure(170);
+  line('累计交易净盈亏曲线（不含存取款）',14);
+  line('按平仓时间排序；未填平仓时间时按创建时间排序。',9);
+  const ordered = [...trades].sort((a,b) => Date.parse(a.closed_at ?? a.created_at)-Date.parse(b.closed_at ?? b.created_at) ||
+    Date.parse(a.created_at)-Date.parse(b.created_at) || String(a.id).localeCompare(String(b.id)));
+  let cents = 0;
+  const points = [0, ...ordered.map(t => (cents += Math.round(Number(t.final_net_pnl)*100))/100)];
+  const low = points.reduce((a,b)=>Math.min(a,b),0), high = points.reduce((a,b)=>Math.max(a,b),0);
+  const range = high-low || 1, x0=48, width=495, bottom=y-110, height=96;
+  const Y = v => bottom + (v-low)/range*height;
+  page.drawRectangle({x:x0,y:bottom,width,height,borderWidth:.5,borderColor:rgb(.7,.7,.7)});
+  page.drawLine({start:{x:x0,y:Y(0)},end:{x:x0+width,y:Y(0)},thickness:.6,color:rgb(.6,.6,.6)});
+  for(let i=1;i<points.length;i++) page.drawLine({
+    start:{x:x0+width*(i-1)/(points.length-1),y:Y(points[i-1])},
+    end:{x:x0+width*i/(points.length-1),y:Y(points[i])},
+    thickness:1.1,color:rgb(.1,.48,.39),
+  });
+  y = bottom - 16;
+  line('最低 ' + money(low) + ' · 最高 ' + money(high) + ' · 期末 ' + money(stats.net),10);
+  y -= 10;
+  ensure(60);
+  line('品种独立统计',14);
+  for(const g of symbolBreakdown(trades)){
+    line(g.symbol + ' · ' + g.count + ' 笔 · 净盈亏 ' + money(g.net),11);
+    line('PF ' + (g.profitFactor === Infinity ? '∞' : g.profitFactor?.toFixed(2) ?? '—') +
+      ' · 盈亏比 ' + payoff(g.payoffRatio) + ' · 单笔期望 ' + optionalMoney(g.expectancy),10);
+  }
   y -= 12;
   ensure(60);
   line('策略独立统计',14);
@@ -86,6 +119,7 @@ export async function makePdf({ label, trades, rows, strategies = [], selectedSt
       ' · 胜率 ' + (group.winRate == null ? '—' : (100 * group.winRate).toFixed(2) + '%'));
     line('PF ' + formatFactor(group.profitFactor) + ' · 平均 R ' + (group.meanR?.toFixed(2) ?? '—') +
       ' · 最大回撤 ' + money(group.drawdown),10);
+    line('盈亏比 ' + payoff(group.payoffRatio) + ' · 单笔期望 ' + optionalMoney(group.expectancy),10);
     y -= 6;
   }
   y -= 12;
@@ -97,6 +131,8 @@ export async function makePdf({ label, trades, rows, strategies = [], selectedSt
     ensure(58);
     line((index + 1) + '. ' + row.symbol_code + ' · ' + row.direction + ' · ' + money(row.final_net_pnl),14);
     line('开仓 ' + (row.opened_at ?? '—') + '   平仓 ' + (row.closed_at ?? '—'));
+    line('开仓价 ' + (row.open_price ?? '—') + ' · 平仓价 ' + (row.close_price ?? '—') + ' · 仓位 ' + (row.quantity ?? '—') + ' ' + (row.quantity_unit ?? ''));
+    line('初始风险 ' + optionalMoney(row.initial_risk_amount) + ' · R ' + (row.r_multiple == null ? '—' : Number(row.r_multiple).toFixed(2)) + ' · 初始止损 ' + (row.initial_stop_price ?? '—'));
     if (row.strategy) line('策略：' + row.strategy);
     if (row.review_notes) line('复盘：' + row.review_notes);
     if (selectedStages.length) {

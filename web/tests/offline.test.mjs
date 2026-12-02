@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { offlineStore, syncQueuedTrades, normalizeQueuedTrade } from '../src/offline.js';
-import { strategyIdsOf, strategyBreakdown } from '../src/analytics.js';
+import { strategyIdsOf, strategyBreakdown, symbolBreakdown, tradeStatistics } from '../src/analytics.js';
 
 function memoryStorage() {
   const entries = {};
@@ -88,4 +88,23 @@ test('strategy analytics uses links exclusively and counts shared trades once pe
   assert.equal(groups.length, 2);
   assert.ok(groups.every(g => g.count === 1 && g.net === 25));
   assert.equal(groups.find(g => g.id === stratB).inactive, true);
+});
+
+
+test('payoff ratio is average win divided by average loss, not profit factor', () => {
+  const rows = [30, 10, -10, 0].map((final_net_pnl,i)=>({id:String(i), final_net_pnl, symbol_code:i===2?'BTCUSD':'XAUUSD', created_at:'2026-12-01T00:00:00Z'}));
+  const result = tradeStatistics(rows);
+  assert.equal(result.averageWin,20);
+  assert.equal(result.averageLoss,10);
+  assert.equal(result.payoffRatio,2);
+  assert.equal(result.profitFactor,4);
+  assert.equal(result.expectancy,7.5);
+  assert.equal(result.drawdown,10);
+  assert.equal(result.breakeven,1);
+  assert.equal(tradeStatistics(rows.slice(0,2)).payoffRatio,null);
+  assert.equal(tradeStatistics([]).payoffRatio,null);
+  const groups = symbolBreakdown([...rows,{...rows[0],deleted_at:'2026-12-02T00:00:00Z'}]);
+  assert.equal(groups.reduce((n,g)=>n+g.count,0),4);
+  assert.equal(groups.reduce((n,g)=>n+g.net,0),30);
+  assert.equal(groups.find(g=>g.symbol==='BTCUSD').net,-10);
 });

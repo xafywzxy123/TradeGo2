@@ -54,6 +54,7 @@ export function tradeStatistics(trades) {
     breakeven: trades.length - results.wins - results.losses,
     averageWin: results.wins ? profit / (100 * results.wins) : null,
     averageLoss: results.losses ? loss / (100 * results.losses) : null,
+    payoffRatio: results.wins && results.losses ? (profit / results.wins) / (loss / results.losses) : null,
     expectancy: trades.length ? results.net / trades.length : null,
     drawdown: drawdown / 100,
   };
@@ -91,6 +92,19 @@ export function strategyBreakdown(trades, strategies) {
       count: rows.length, ...tradeStatistics(rows),
     };
   }).sort((a, b) => Number(a.id === null) - Number(b.id === null) || b.count - a.count || a.name.localeCompare(b.name, 'zh-CN') || String(a.id).localeCompare(String(b.id)));
+}
+
+// Each trade belongs to exactly one symbol; strategy groups can overlap.
+export function symbolBreakdown(trades) {
+  const groups = new Map();
+  for (const trade of trades) {
+    if (trade.deleted_at) continue;
+    if (!groups.has(trade.symbol_code)) groups.set(trade.symbol_code, []);
+    groups.get(trade.symbol_code).push(trade);
+  }
+  return [...groups].sort(([a],[b]) => a.localeCompare(b)).map(([symbol, rows]) => ({
+    symbol, count: rows.length, ...tradeStatistics(rows),
+  }));
 }
 
 export function shiftMonth(month, offset) {

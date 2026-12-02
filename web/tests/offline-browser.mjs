@@ -177,6 +177,11 @@ try {
   const firstText = pdfText(firstPdf.path);
   assert.ok(firstText.includes('交易3笔·净盈亏$30.00'),'PDF total should count each trade only once');
   assert.ok(firstText.includes(expectedNames));
+  assert.ok(firstText.includes('单笔期望$10.00'));
+  assert.ok(firstText.includes('盈亏比3.50:1'));
+  assert.ok(firstText.includes('品种独立统计'));
+  assert.ok(firstText.includes('累计交易净盈亏曲线'));
+  assert.ok(firstText.includes('初始资金$100.00·当前权益$130.00'));
   assert.ok(firstText.includes('测试策略乙（已停用）'));
   assert.ok(firstText.includes('未分类'));
   assert.ok(!firstText.includes('ETHUSD'));
