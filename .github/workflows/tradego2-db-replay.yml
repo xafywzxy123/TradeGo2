@@ -69,9 +69,9 @@ jobs:
             echo "Verify $test"
             psql -X -v ON_ERROR_STOP=1 -f "supabase/tests/$test.sql"
           done
-          # Only the disposable runner database may execute the rollback rehearsal.
+          # The session removal rehearsal passed before the formal migration; verify the post-migration schema instead.
+          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/retired-sessions-regression.sql
           test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select count(*) from auth.users")" = 0
-          psql -X -v ON_ERROR_STOP=1 -v isolated_replay=1 -f supabase/tests/rehearse-session-column-removal.sql
           echo "PASS: isolated full Supabase migration replay and SQL regression"
       - uses: actions/setup-node@v4
         with:
