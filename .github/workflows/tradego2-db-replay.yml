@@ -1,0 +1,61 @@
+name: TradeGo 2.0 isolated database replay
+on:
+  push:
+    branches: [dev/tradego2]
+    paths: ['supabase/**', '.github/workflows/tradego2-db-replay.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: tradego2-db-replay
+  cancel-in-progress: true
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 3.5.0
+      - name: Start isolated local Supabase
+        run: |
+          set -euo pipefail
+          supabase --version
+          mkdir -p "$RUNNER_TEMP/tradego2-replay"
+          cd "$RUNNER_TEMP/tradego2-replay"
+          supabase init
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          p = Path('supabase/config.toml')
+          s = p.read_text()
+          s, n = re.subn(r'(?m)^major_version\s*=\s*\d+', 'major_version = 17', s, count=1)
+          assert n == 1, 'Missing DB major version'
+          p.write_text(s)
+          PY
+          supabase start
+      - name: Replay repository SQL and run regression gates
+        run: |
+          set -euo pipefail
+          command -v psql >/dev/null || (sudo apt-get update && sudo apt-get install -y postgresql-client)
+          export PGHOST=127.0.0.1 PGPORT=54322 PGUSER=postgres PGPASSWORD=postgres PGDATABASE=postgres PGCONNECT_TIMEOUT=10
+          # Never link or connect to a hosted project; the runner uses local default credentials.
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select to_regclass('public.trades') is null")" = t
+          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num')::int between 170000 and 179999")" = t
+          for migration in supabase/migrations/*.sql; do
+            echo "Replay $migration"
+            psql -X -v ON_ERROR_STOP=1 -f "$migration"
+          done
+          for test in release-security-gates trading-cycles cash-transactions mistake-tags review-settings trade-image-metadata storage-policies report-storage trade-strategy-regression trade-review-fields legacy-strategy-preflight; do
+            echo "Verify $test"
+            psql -X -v ON_ERROR_STOP=1 -f "supabase/tests/$test.sql"
+          done
+          echo "PASS: isolated full Supabase migration replay and SQL regression"
+      - name: Stop isolated stack
+        if: always()
+        run: |
+          if test -d "$RUNNER_TEMP/tradego2-replay/supabase"; then
+            cd "$RUNNER_TEMP/tradego2-replay"
+            supabase stop --no-backup
+          fi
