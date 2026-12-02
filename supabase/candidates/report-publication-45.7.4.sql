@@ -1,0 +1,141 @@
+-- ISOLATED CANDIDATE ONLY. Requires atomic-workspace snapshot and cleanup lifecycle.
+-- Immutable generation paths; SQL owns visibility, Storage API owns object bytes.
+CREATE TABLE tradego_session_api.report_publications(
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ user_id uuid NOT NULL,cycle_id uuid NOT NULL,epoch text NOT NULL,
+ base_id uuid,source_fingerprint text NOT NULL CHECK(source_fingerprint ~ '^[0-9a-f]{64}$'),
+ state text NOT NULL DEFAULT 'pending' CHECK(state IN ('pending','published','retired')),
+ expires_at timestamptz NOT NULL DEFAULT clock_timestamp()+interval '30 minutes',
+ created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE UNIQUE INDEX report_publications_one_current ON tradego_session_api.report_publications(cycle_id,epoch) WHERE state='published';
+ALTER TABLE tradego_session_api.report_publications ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON tradego_session_api.report_publications FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE FUNCTION tradego_session_api.publication_state(p_cycle uuid) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
+DECLARE owner uuid:=auth.uid(); epoch text; current_id uuid;
+BEGIN
+ epoch:=tradego_session_api.report_revision(p_cycle);
+ SELECT p.id INTO current_id FROM tradego_session_api.report_publications p
+ WHERE p.cycle_id=p_cycle AND p.user_id=owner AND p.epoch=epoch AND p.state='published';
+ RETURN jsonb_build_object('epoch',epoch,'generation',current_id,
+ 'filename',CASE WHEN current_id IS NULL THEN epoch ELSE 'report-pub-'||current_id::text||'.pdf' END);
+END $$;
+CREATE FUNCTION tradego_session_api.reserve_publication(p_cycle uuid,p_epoch text,p_base uuid,p_fingerprint text) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE owner uuid:=auth.uid(); current_state jsonb; reservation uuid;
+BEGIN
+ IF NOT tradego_session_api.allowed() OR owner IS NULL THEN RAISE EXCEPTION 'Valid session required' USING ERRCODE='42501'; END IF;
+ PERFORM 1 FROM public.trading_cycles WHERE id=p_cycle AND user_id=owner FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Own cycle required' USING ERRCODE='42501'; END IF;
+ current_state:=tradego_session_api.publication_state(p_cycle);
+ IF current_state->>'epoch' IS DISTINCT FROM p_epoch OR (current_state->>'generation')::uuid IS DISTINCT FROM p_base THEN RAISE EXCEPTION 'Report generation conflict' USING ERRCODE='40001'; END IF;
+ IF p_fingerprint IS NULL OR p_fingerprint !~ '^[0-9a-f]{64}$' THEN RAISE EXCEPTION 'Invalid fingerprint'; END IF;
+ -- Bound outstanding reservations without bounding trade/image counts.
+ IF (SELECT count(*) FROM tradego_session_api.report_publications WHERE cycle_id=p_cycle AND user_id=owner AND epoch=p_epoch AND state='pending' AND expires_at>clock_timestamp())>=8 THEN RAISE EXCEPTION 'Too many pending report publications'; END IF;
+ INSERT INTO tradego_session_api.report_publications(user_id,cycle_id,epoch,base_id,source_fingerprint)
+ VALUES(owner,p_cycle,p_epoch,p_base,p_fingerprint) RETURNING id INTO reservation;
+ RETURN jsonb_build_object('id',reservation,'filename','report-pub-'||reservation::text||'.pdf');
+END $$;
+CREATE FUNCTION tradego_session_api.commit_publication(p_cycle uuid,p_id uuid,p_size bigint) RETURNS jsonb
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE owner uuid:=auth.uid(); reservation tradego_session_api.report_publications%ROWTYPE; current_state jsonb; actual_size bigint;
+BEGIN
+ IF NOT tradego_session_api.allowed() OR owner IS NULL THEN RAISE EXCEPTION 'Valid session required' USING ERRCODE='42501'; END IF;
+ PERFORM 1 FROM public.trading_cycles WHERE id=p_cycle AND user_id=owner FOR UPDATE;
+ IF NOT FOUND THEN RAISE EXCEPTION 'Own cycle required' USING ERRCODE='42501'; END IF;
+ current_state:=tradego_session_api.publication_state(p_cycle);
+ SELECT * INTO reservation FROM tradego_session_api.report_publications WHERE id=p_id AND cycle_id=p_cycle AND user_id=owner FOR UPDATE;
+ IF NOT FOUND OR reservation.epoch IS DISTINCT FROM current_state->>'epoch' THEN RAISE EXCEPTION 'Report reservation unavailable' USING ERRCODE='42501'; END IF;
+ -- Lost response may be retried only if this generation is still latest.
+ IF reservation.state='published' AND (current_state->>'generation')::uuid=p_id THEN RETURN current_state; END IF;
+ IF reservation.state<>'pending' OR reservation.expires_at<=clock_timestamp() OR reservation.base_id IS DISTINCT FROM (current_state->>'generation')::uuid THEN RAISE EXCEPTION 'Report generation conflict' USING ERRCODE='40001'; END IF;
+ IF p_size IS NULL OR p_size<=0 OR p_size>52428800 THEN RAISE EXCEPTION 'Invalid PDF size'; END IF;
+ SELECT (o.metadata->>'size')::bigint INTO actual_size FROM storage.objects o
+ WHERE o.bucket_id='trade-reports' AND o.name=owner::text||'/'||p_cycle::text||'/report-pub-'||p_id::text||'.pdf';
+ IF actual_size IS DISTINCT FROM p_size THEN RAISE EXCEPTION 'Report object not confirmed'; END IF;
+ -- The publication CAS controls which immutable object is current. Business
+ -- data freshness is a separate client snapshot check, not a security boundary.
+ UPDATE tradego_session_api.report_publications SET state='retired' WHERE cycle_id=p_cycle AND user_id=owner AND epoch=reservation.epoch AND state='published';
+ UPDATE tradego_session_api.report_publications SET state='published' WHERE id=p_id;
+ RETURN tradego_session_api.publication_state(p_cycle);
+END $$;
+-- The fingerprint is provenance metadata supplied by the owner. It is not
+-- an integrity signature or proof of business data freshness; owners may upload PDFs.
+CREATE FUNCTION public.my_report_publication_state(p_cycle uuid) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' RETURN tradego_session_api.publication_state(p_cycle);
+CREATE FUNCTION public.reserve_my_report_publication(p_cycle uuid,p_epoch text,p_base uuid,p_fingerprint text) RETURNS jsonb
+LANGUAGE sql SECURITY INVOKER SET search_path='' RETURN tradego_session_api.reserve_publication(p_cycle,p_epoch,p_base,p_fingerprint);
+CREATE FUNCTION public.commit_my_report_publication(p_cycle uuid,p_id uuid,p_size bigint) RETURNS jsonb
+LANGUAGE sql SECURITY INVOKER SET search_path='' RETURN tradego_session_api.commit_publication(p_cycle,p_id,p_size);
+REVOKE ALL ON FUNCTION tradego_session_api.publication_state(uuid),tradego_session_api.reserve_publication(uuid,text,uuid,text),tradego_session_api.commit_publication(uuid,uuid,bigint),public.my_report_publication_state(uuid),public.reserve_my_report_publication(uuid,text,uuid,text),public.commit_my_report_publication(uuid,uuid,bigint) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION tradego_session_api.publication_state(uuid),tradego_session_api.reserve_publication(uuid,text,uuid,text),tradego_session_api.commit_publication(uuid,uuid,bigint),public.my_report_publication_state(uuid),public.reserve_my_report_publication(uuid,text,uuid,text),public.commit_my_report_publication(uuid,uuid,bigint) TO authenticated;
+
+-- Retain the previous report cleanup epoch logic. Once a reservation exists
+-- in the epoch, legacy writes are frozen, but its last report is readable
+-- until a new generation is successfully committed.
+CREATE OR REPLACE FUNCTION tradego_session_api.report_path_allowed(p_path text,p_lock boolean DEFAULT false) RETURNS boolean
+LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path='' AS $$
+DECLARE owner uuid:=auth.uid(); part text; cycle uuid; epoch text; filename text; managed boolean; current_id uuid;
+BEGIN
+ IF owner IS NULL OR split_part(p_path,'/',1)<>owner::text THEN RETURN false; END IF;
+ part:=split_part(p_path,'/',2);
+ IF part !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN RETURN p_path !~ '/report-pub-'; END IF;
+ cycle:=part::uuid;
+ IF p_lock THEN PERFORM 1 FROM public.trading_cycles WHERE id=cycle AND user_id=owner FOR UPDATE; END IF;
+ IF EXISTS(SELECT 1 FROM tradego_session_api.trade_cleanup_jobs j WHERE j.cycle_id=cycle AND j.user_id=owner AND j.state<>'completed') THEN RETURN false; END IF;
+ SELECT 'report-'||j.report_epoch::text||'.pdf' INTO epoch FROM tradego_session_api.trade_cleanup_jobs j WHERE j.cycle_id=cycle AND j.user_id=owner AND j.state='completed' ORDER BY j.completed_at DESC,j.trade_id DESC LIMIT 1;
+ epoch:=coalesce(epoch,'report.pdf');
+ filename:=split_part(p_path,'/',3);
+ IF filename LIKE 'report-pub-%' THEN
+  RETURN EXISTS(SELECT 1 FROM tradego_session_api.report_publications p WHERE p.cycle_id=cycle AND p.user_id=owner AND p.epoch=epoch
+    AND p_path=owner::text||'/'||cycle::text||'/report-pub-'||p.id::text||'.pdf'
+    AND ((p.state='pending' AND p.expires_at>clock_timestamp()) OR (NOT p_lock AND p.state='published')));
+ END IF;
+ SELECT EXISTS(SELECT 1 FROM tradego_session_api.report_publications p WHERE p.cycle_id=cycle AND p.user_id=owner AND p.epoch=epoch) INTO managed;
+ IF managed THEN
+  SELECT p.id INTO current_id FROM tradego_session_api.report_publications p WHERE p.cycle_id=cycle AND p.user_id=owner AND p.epoch=epoch AND p.state='published';
+  RETURN NOT p_lock AND current_id IS NULL AND p_path=owner::text||'/'||cycle::text||'/'||epoch;
+ END IF;
+ RETURN epoch='report.pdf' OR p_path=owner::text||'/'||cycle::text||'/'||epoch;
+END $$;
+-- Restrictive UPDATE protects even a still-pending immutable generation.
+CREATE POLICY tradego_report_publication_immutable ON storage.objects AS RESTRICTIVE FOR UPDATE TO authenticated
+ USING(bucket_id<>'trade-reports' OR name NOT LIKE '%/report-pub-%')
+ WITH CHECK(bucket_id<>'trade-reports' OR name NOT LIKE '%/report-pub-%');
+
+-- Completed-trade residue worker must not delete current or still-eligible
+-- reservations in the current epoch. Retired/expired paths are never reused.
+CREATE OR REPLACE FUNCTION tradego_session_api.completed_cleanup_residue(p_trade_id uuid) RETURNS jsonb
+LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
+DECLARE j tradego_session_api.trade_cleanup_jobs%ROWTYPE; epoch text; imgs jsonb; reports jsonb; current_path text; current_id uuid;
+BEGIN
+ SELECT * INTO j FROM tradego_session_api.trade_cleanup_jobs WHERE trade_id=p_trade_id AND state='completed';
+ IF NOT FOUND THEN RAISE EXCEPTION 'Completed cleanup required' USING ERRCODE='42501'; END IF;
+ SELECT 'report-'||z.report_epoch::text||'.pdf' INTO epoch FROM tradego_session_api.trade_cleanup_jobs z WHERE z.cycle_id=j.cycle_id AND z.user_id=j.user_id AND z.state='completed' ORDER BY z.completed_at DESC,z.trade_id DESC LIMIT 1;
+ SELECT p.id INTO current_id FROM tradego_session_api.report_publications p WHERE p.cycle_id=j.cycle_id AND p.user_id=j.user_id AND p.epoch=epoch AND p.state='published';
+ current_path:=j.user_id::text||'/'||j.cycle_id::text||'/'||CASE WHEN current_id IS NULL THEN epoch ELSE 'report-pub-'||current_id::text||'.pdf' END;
+ SELECT coalesce(jsonb_agg(o.name ORDER BY o.name),'[]'::jsonb) INTO imgs FROM storage.objects o
+ WHERE o.bucket_id='trade-images' AND starts_with(o.name,j.user_id::text||'/'||j.trade_id::text||'/') AND NOT EXISTS(SELECT 1 FROM public.trade_images i WHERE i.storage_path=o.name);
+ SELECT coalesce(jsonb_agg(o.name ORDER BY o.name),'[]'::jsonb) INTO reports FROM storage.objects o
+ WHERE o.bucket_id='trade-reports' AND starts_with(o.name,j.user_id::text||'/'||j.cycle_id::text||'/') AND o.name<>current_path
+ AND NOT EXISTS(SELECT 1 FROM tradego_session_api.report_publications p WHERE p.user_id=j.user_id AND p.cycle_id=j.cycle_id AND p.epoch=epoch AND p.state='pending' AND p.expires_at>now()
+ AND o.name=j.user_id::text||'/'||j.cycle_id::text||'/report-pub-'||p.id::text||'.pdf');
+ RETURN jsonb_build_object('image_paths',imgs,'report_paths',reports);
+END $$;
+-- Service-only garbage collection manifest; never mutate storage.objects via SQL.
+CREATE FUNCTION tradego_session_api.retired_report_objects() RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$
+ SELECT coalesce(jsonb_agg(name ORDER BY name),'[]'::jsonb) FROM (
+ SELECT o.name FROM storage.objects o JOIN tradego_session_api.report_publications p ON o.name=p.user_id::text||'/'||p.cycle_id::text||'/report-pub-'||p.id::text||'.pdf'
+ WHERE o.bucket_id='trade-reports' AND (p.state='retired' OR (p.state='pending' AND p.expires_at<=now()))
+ UNION
+ SELECT o.name FROM storage.objects o JOIN tradego_session_api.report_publications p ON o.name=p.user_id::text||'/'||p.cycle_id::text||'/'||p.epoch
+ WHERE o.bucket_id='trade-reports' AND p.state='published'
+ ) q $$;
+CREATE FUNCTION public.retired_report_objects() RETURNS jsonb
+LANGUAGE sql STABLE SECURITY INVOKER SET search_path='' RETURN tradego_session_api.retired_report_objects();
+REVOKE ALL ON FUNCTION tradego_session_api.retired_report_objects(),public.retired_report_objects() FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION tradego_session_api.retired_report_objects(),public.retired_report_objects() TO service_role;
+NOTIFY pgrst,'reload schema';

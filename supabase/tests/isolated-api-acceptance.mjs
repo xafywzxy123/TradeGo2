@@ -128,6 +128,7 @@ try{
    await import('./isolated-financial-api.mjs').then(m=>m.verifyFinancialApi({admin,make,key,ok,login,fixtures,clients,other}));
    await import('./isolated-attachment-lifecycle.mjs').then(m=>m.verifyAttachmentLifecycle({admin,make,key,ok,login,fixtures,clients,other}));
    await import('./isolated-scheduled-cleanup.mjs').then(m=>m.verifyScheduledCleanup({url,adminKey,admin,make,key,ok,login,fixtures,clients,other,envFile:process.argv[3]}));
+   await import('./isolated-report-publication.mjs').then(m=>m.verifyAtomicReportPublication({admin,make,key,ok,login,fixtures,clients,other,anon}));
  }
 }finally{
  for(const c of clients)await c.auth.signOut({scope:'local'});

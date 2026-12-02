@@ -139,6 +139,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 --single-transaction -f "$candidate"
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/atomic-workspace-security.sql
           echo "PASS: generated migration apply, rollback and reapply in disposable stack"
+          psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/candidates/report-publication-45.7.4.sql
           # Enable only in this disposable runner.
           psql -X -v ON_ERROR_STOP=1 -c 'update tradego_session_api.cleanup_control set enabled=true where singleton'
       - name: Install locked API test dependencies
