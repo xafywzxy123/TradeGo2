@@ -24,4 +24,9 @@ for(const entry of assets.filter(e=>e.isFile())){
 }
 assert(files.some(file=>/\/pdf-report-.*\.js$/.test(file)),'PDF chunk missing from cache');
 assert(files.some(file=>/\.ttf$/.test(file)),'PDF font missing from cache');
-console.log('PASS: PWA manifest, icon dimensions and offline cache assets');
+if(process.env.GITHUB_ACTIONS==='true'){
+  assert.match(process.env.GITHUB_SHA,/^[0-9a-f]{40}$/);
+  const bundles=await Promise.all(files.filter(f=>f.endsWith('.js')).map(f=>readFile('dist/'+f.slice(2),'utf8')));
+  assert(bundles.some(code=>code.includes(process.env.GITHUB_SHA)),'CI source revision missing from cached build');
+}
+console.log('PASS: PWA manifest, icon dimensions, offline cache assets and CI source revision');

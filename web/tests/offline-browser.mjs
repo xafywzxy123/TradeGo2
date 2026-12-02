@@ -447,6 +447,10 @@ try {
   await page.getByRole('button',{name:'设置',exact:true}).click();
   assert.equal(await page.locator('.settings-section').count(),6);
   const fixedSettings=await page.locator('.settings-grid').innerText();
+  const buildRow=page.locator('.settings-row').filter({has:page.getByText('构建编号',{exact:true})});
+  assert.equal(await buildRow.count(),1);
+  const expectedBuild=process.env.GITHUB_ACTIONS==='true'?process.env.GITHUB_SHA.slice(0,12):'本地构建 · 未标记';
+  assert.equal(await buildRow.locator('small').textContent(),expectedBuild,'device-visible revision must match tested build');
   for(const label of ['深色 · 固定','简体中文 · 固定','USD · 固定','XAUUSD / BTCUSD / ETHUSD','MT5 UTC+2 · 固定','不限笔数 · 手动封存','仅保留 PDF']) assert.ok(fixedSettings.includes(label),'fixed product setting missing: '+label);
   await page.screenshot({path:'ui-screenshots/mobile-settings.png',fullPage:true});
   await page.locator('#settings-sessions').click();

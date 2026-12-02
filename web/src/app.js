@@ -15,6 +15,8 @@ import { cashDelta, curves, money, serverInput, serverTime, summarize } from './
 const root = document.querySelector('#app');
 const dialog = document.querySelector('#editor');
 const symbols = ['XAUUSD', 'BTCUSD', 'ETHUSD'];
+const sourceRevision=__TRADEGO_SOURCE_REVISION__;
+const buildLabel=/^[0-9a-f]{40}$/.test(sourceRevision)?sourceRevision.slice(0,12):'本地构建 · 未标记';
 const strategyActive = s => s.is_active !== false && !s.deleted_at;
 const strategyDirection = { long: '做多', short: '做空', both: '双向' };
 const cashTypes = { deposit: '存入', withdrawal: '取出', adjustment: '调整' };
@@ -755,7 +757,7 @@ function renderSettings(account,entries){
  '<section class="card settings-section"><h2>交易设置</h2>'+settingsRow('交易品种','XAUUSD / BTCUSD / ETHUSD')+settingsRow('交易时间','MT5 UTC+2 · 固定')+settingsRow('交易周期','不限笔数 · 手动封存',link('funds','管理周期'))+'</section>'+
  '<section class="card settings-section"><h2>数据管理</h2>'+settingsRow('云端同步',sync,'<button id="settings-refresh">刷新同步</button>')+settingsRow('本地已同步快照','手动清理；不删除待同步交易或应用文件','<button id="settings-clear-cache" '+(entries.length?'disabled':'')+'>清理缓存</button>')+settingsRow('交易回收站','已删除交易可在未封存周期恢复',link('recycle','查看'))+settingsRow('PDF 交易报告','仅保留 PDF',link('reports','数据中心'))+'</section>'+
  '<section class="card settings-section"><h2>安全设置</h2>'+settingsRow('可选安全邮件','偏好存储；邮件发送尚未接入','<button id="settings-security-mail">管理偏好</button>')+settingsRow('密码管理','通过验证邮件重置','<button id="settings-password">重置密码</button>')+settingsRow('登录会话','仅显示本账户的登录会话','<button id="settings-sessions">查看会话</button>')+settingsRow('其他设备','撤销其他会话刷新令牌，保留本设备','<button id="settings-other-sessions">退出其他设备</button>')+settingsRow('当前设备','退出仅结束本设备会话，不影响其他设备','<button id="settings-signout">退出登录</button>')+'</section>'+
- '<section class="card settings-section"><h2>应用信息</h2>'+settingsRow('应用版本','TradeGo 2.0')+settingsRow('应用更新','保留待同步交易，不需要清除浏览器数据','<button id="settings-update">检查更新</button>')+settingsRow('安装方式','浏览器菜单添加至主屏幕；支持时可直接安装')+'<div class="settings-install">'+pwaControls+'</div></section></div>';
+ '<section class="card settings-section"><h2>应用信息</h2>'+settingsRow('应用版本','TradeGo 2.0')+settingsRow('构建编号',buildLabel)+settingsRow('应用更新','保留待同步交易，不需要清除浏览器数据','<button id="settings-update">检查更新</button>')+settingsRow('安装方式','浏览器菜单添加至主屏幕；支持时可直接安装')+'<div class="settings-install">'+pwaControls+'</div></section></div>';
 }
 function renderRecycle(rows,cycles,total,canRestore,cleanupJobs=[]){
  const selected=new Set(state.recycleSelected),available=rows.filter(canRestore);
