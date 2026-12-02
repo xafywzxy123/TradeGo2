@@ -122,3 +122,42 @@ test('financial REST projections cast monetary columns before JSON parsing',()=>
   assert.equal(new Set(cols).size,cols.length);
  }
 });
+
+import {chronologyStats,percentText,streakText} from '../src/chronology.js';
+const sequenceRows=(pnls,cycle='cycle')=>pnls.map((final_net_pnl,i)=>({id:String(i),cycle_id:cycle,final_net_pnl,
+ closed_at:new Date(Date.UTC(2026,11,1,12,i)).toISOString(),created_at:'2026-12-05T00:00:00Z'}));
+test('relative and absolute maximum drawdown are independent and exceed 100 percent when negative',()=>{
+ const s=chronologyStats(sequenceRows([-50,950,-100]),{initial:100,completeCycle:true});
+ assert.equal(s.maxDrawdown,100);assert.equal(s.maxDrawdownRate,.5);
+ const neg=chronologyStats(sequenceRows([-120]),{initial:100,completeCycle:true});
+ assert.equal(neg.maxDrawdown,120);assert.equal(neg.maxDrawdownRate,1.2);
+ assert.equal(percentText(neg.maxDrawdownRate),'120.00%');
+});
+test('streaks reset on exact breakeven, and preserve chronological order on reversed input',()=>{
+ const set=sequenceRows([1,2,0,-1,-2,-3,2,3,4,0,-1]);
+ const s=chronologyStats(set,{initial:100,completeCycle:true});
+ assert.equal(s.longestWin,3);assert.equal(s.longestLoss,3);assert.equal(s.current,'loss');assert.equal(s.currentCount,1);
+ assert.equal(streakText(s),'连亏 1 笔');
+ assert.deepEqual(chronologyStats([...set].reverse(),{initial:100,completeCycle:true}),s);
+ assert.equal(chronologyStats(sequenceRows([1,0])).current,'flat');
+});
+test('unknown timestamps, exact ties across offsets, or multiple cycles never fabricate chronology',()=>{
+ const set=sequenceRows([10,-5]);
+ const unknown=chronologyStats([set[0],{...set[1],closed_at:null}],{initial:100,completeCycle:true});
+ assert.equal(unknown.reason,'missing');assert.equal(unknown.longestWin,null);assert.equal(unknown.maxDrawdownRate,null);
+ const tied=chronologyStats([{...set[0],closed_at:'2026-12-01T12:00:00.000001Z'},{...set[1],closed_at:'2026-12-01T14:00:00.000001+02:00'}]);
+ assert.equal(tied.reason,'tied');assert.equal(tied.maxDrawdown,null);
+ const distinct=chronologyStats([{...set[0],closed_at:'2026-12-01T12:00:00.000001Z'},{...set[1],closed_at:'2026-12-01T12:00:00.000002Z'}]);
+ assert.equal(distinct.reason,null);assert.equal(distinct.maxDrawdown,5);
+ assert.equal(chronologyStats([set[0],{...set[1],cycle_id:'other'}]).reason,'multiple_cycles');
+});
+test('empty, zero starting capital, filtered scope and recycled rows have distinct unavailable states',()=>{
+ assert.equal(chronologyStats([]).reason,'empty');
+ const set=sequenceRows([10,-5]);
+ const zero=chronologyStats(set,{initial:0,completeCycle:true});
+ assert.equal(zero.maxDrawdown,5);assert.equal(zero.maxDrawdownRate,null);assert.equal(zero.percentReason,'nonpositive_initial');
+ assert.equal(chronologyStats(set,{initial:100}).percentReason,'scope');
+ const deleted={...set[0],id:'deleted',closed_at:null,deleted_at:'2026-12-03T00:00:00Z'};
+ const s=chronologyStats([...set,deleted],{initial:100,completeCycle:true});
+ assert.equal(s.count,2);assert.equal(s.reason,null);assert.equal(s.maxDrawdownRate,5/110);
+});

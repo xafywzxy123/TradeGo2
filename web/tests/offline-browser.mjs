@@ -368,6 +368,8 @@ try {
   assert.ok(await page.locator('.trade-table .trade-row').count()>0);
   await page.locator('[data-trade-symbol=""]').click();
   await page.getByRole('button',{name:'分析',exact:true}).click();
+  await page.locator('#sequence-quality').waitFor();
+  assert.ok((await page.locator('#sequence-quality').textContent()).includes('平仓时间完全相同'),'tied close fixture must not fabricate streaks');
   await page.locator('.analysis-details').waitFor();
   assert.equal(await page.locator('.analysis-kpis .metric').count(),6);
   assert.equal(await page.locator('.analysis-extra .metric').count(),4);
@@ -630,6 +632,8 @@ try {
   assert.ok(firstText.includes('遵守交易计划：是'));
   assert.ok(firstText.includes('追单：否'));
   assert.ok(firstText.includes('累计交易净盈亏曲线'));
+  assert.ok(firstText.includes('交易顺序专项统计（候选口径）'));
+  assert.ok(firstText.includes('实际先后无法确定'));
   assert.ok(firstText.includes('初始资金$100.00·当前权益$130.00'));
   assert.ok(firstText.includes('测试策略乙（已停用）'));
   assert.ok(firstText.includes('未分类'));

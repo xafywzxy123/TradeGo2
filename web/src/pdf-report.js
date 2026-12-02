@@ -4,6 +4,7 @@ import fontUrl from '@expo-google-fonts/noto-sans-sc/400Regular/NotoSansSC_400Re
 import { client, unwrap, readStopHistory } from './data.js';
 import { imageStage, readImages, stages } from './images.js';
 import { money, serverInput, tradeSequence, fromCents } from './metrics.js';
+import {chronologyStats,chronologyReason,percentText,streakText} from './chronology.js';
 import { stopTimeline } from './stop-history.js';
 import { disciplineFields, reviewTextFields, reviewStatusLabel, reviewBreakdown } from './review.js';
 import { strategyBreakdown, symbolBreakdown, tradeStatistics } from './analytics.js';
@@ -121,6 +122,7 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
     }
   }
   const stats=tradeStatistics(trades);
+  const chronological=chronologyStats(trades,{initial:capital?.initial??null,completeCycle:Boolean(capital)});
   const formatFactor=value=>value===Infinity?'∞':value?.toFixed(2)??'—';
   const optionalMoney=value=>value==null?'—':money(value);
   const payoff=value=>value==null?'—':value.toFixed(2)+':1';
@@ -145,7 +147,7 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
   if(capital)line('初始资金 '+money(capital.initial)+' · '+(capital.archived?'结束资金 ':'当前权益 ')+money(capital.ending),10);
   y-=9;
   section('累计交易净盈亏曲线（不含存取款）',168);
-  line('按平仓时间排序；未填平仓时间时按创建时间排序。',9,muted);
+  line('按平仓时间排序；缺时间按创建时间排序；同刻按记录顺序。',9,muted);
   const points=[0,...tradeSequence(trades).map(p=>fromCents(p.net))];
   const low=points.reduce((a,b)=>Math.min(a,b),0),high=points.reduce((a,b)=>Math.max(a,b),0);
   const pad=(high-low||1)*.08,min=low-pad,max=high+pad;
@@ -167,6 +169,14 @@ export async function makePdf({ label, trades, rows, capital = null, strategies 
   }
   y=bottom-19;
   line('交易序号 · 起点为 0 · 最低 '+money(low)+' · 最高 '+money(high)+' · 期末 '+money(stats.net),9,muted);
+  y-=7;
+  section('交易顺序专项统计（候选口径）',75);
+  line('有效 R 样本 '+chronological.rCount+' / '+chronological.count,10);
+  line('实际顺序最大回撤 '+optionalMoney(chronological.maxDrawdown)+' · 最大回撤比例 '+percentText(chronological.maxDrawdownRate),10);
+  line('最长连盈 '+(chronological.longestWin==null?'—':chronological.longestWin+' 笔')+' · 最长连亏 '+(chronological.longestLoss==null?'—':chronological.longestLoss+' 笔')+' · '+streakText(chronological),10);
+  if(chronological.reason)line(chronologyReason(chronological.reason)+'；原最大回撤及累计序列为记录顺序估算。',9,muted);
+  else line('按有效平仓时间，保本中断连盈连亏；筛选样本仅代表所选序列。',9,muted);
+  line(chronological.percentReason?chronologyReason(chronological.percentReason)+'，不计算比例。':'按周期初始资金＋累计净盈亏的逐笔峰值计算，不含资金流水。',9,muted);
   y-=7;
   const instruments=symbolBreakdown(trades);
   const instrumentDetail=g=>g.count+' 笔 · PF '+formatFactor(g.profitFactor)+' · 盈亏比 '+payoff(g.payoffRatio)+' · 单笔期望 '+optionalMoney(g.expectancy);
