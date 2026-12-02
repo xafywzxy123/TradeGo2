@@ -77,10 +77,11 @@ jobs:
           test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num')::int between 170000 and 179999")" = t
           phase_b="supabase/migrations/20261202130841_enforce_tradego_session_access.sql"
           phase_c="supabase/migrations/20261202131434_install_disabled_trade_cleanup_lifecycle.sql"
+          phase_d="supabase/migrations/20261202133101_enable_sql_only_health_cron.sql"
           for migration in supabase/migrations/*.sql; do
             # Legacy SQL fixtures predate session_id. Verify them at phase A.
             # Phase B is the last formal migration and is replayed exactly once below.
-            if test "$migration" = "$phase_b" || test "$migration" = "$phase_c"; then continue; fi
+            if test "$migration" = "$phase_b" || test "$migration" = "$phase_c" || test "$migration" = "$phase_d"; then continue; fi
             echo "Replay $migration"
             # The captured baseline owns its explicit BEGIN/COMMIT.
             # Applied Supabase migrations expect one transaction per file.
@@ -107,7 +108,9 @@ jobs:
           echo "PASS: all formal migrations replayed through phase B"
           psql -X -v ON_ERROR_STOP=1 --single-transaction -f "$phase_c"
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/cleanup-phase-c-regression.sql
-          echo "PASS: all formal migrations replayed through phase C"
+          psql -X -v ON_ERROR_STOP=1 --single-transaction -f "$phase_d"
+          psql -X -v ON_ERROR_STOP=1 -f supabase/ops/hold-health-check.sql
+          echo "PASS: all formal migrations replayed through SQL-only Cron; HOLD read-only assertion"
           test "$(psql -XAt -v ON_ERROR_STOP=1 -c 'select enabled from tradego_session_api.cleanup_control where singleton')" = f
           # Enable only in this disposable runner.
           psql -X -v ON_ERROR_STOP=1 -c 'update tradego_session_api.cleanup_control set enabled=true where singleton'
