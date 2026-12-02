@@ -12,3 +12,9 @@
 - 真实数据库只读聚合：1 个账号，邮箱已确认，曾登录；不读取密码、令牌或个人邮箱地址，不改动账号。近24小时 auth_logs 有52条，12条匹配 recovery，未匹配 redirect 或 otp_expired 文本，不能据此判断重定向配置正确。
 - 现有连接器不提供 Auth URL Configuration 或邮件模板读取/修改功能。必须人工核对新版项目 https://supabase.com/dashboard/project/bdzujkqrlfaafpqapwbo/auth/url-configuration ：Site URL 和允许的 Redirect URL 应与实际新版地址一致（保留末尾斜杠、大小写）；不使用通配符，不修改旧项目，不删除其他合法地址。Reset Password 模板检查链接使用 {{ .ConfirmationURL }}。待 CI 成功发布后，用新申请的邮件验证密码重置及新密码登录。不可复用已过期或已消费的链接，不共享邮件令牌。
 - 本轮未发现已完成的 CI 失败项，不改运行代码、Auth 配置、数据库或 main。真实邮件验收仍为发布阻塞项。
+
+### 44.8.13 真实用户验收补记（2026-12-02 北京时间）
+- 用户提供新版 Supabase URL Configuration 截图，Site URL 与 Redirect URLs 均为 https://xafywzxy123.github.io/TradeGo2/ 。
+- 用户确认收到并打开新的密码重置邮件，出现新密码与确认新密码输入框，成功修改密码，随后使用新密码重新登录。属于真实用户操作确认，未采集密码或令牌。
+- GitHub Actions 46709075056：build 与 Publish TradeGo 2.0 preview 两个 job 全部 success，包括浏览器测试及发布后 shell 验证。
+- 44.8.13 密码重置专项验收通过。真实 PDF Storage 文件覆盖、完整隔离数据库迁移重放、多端实机等仍待发布前验收。旧版项目、数据库结构、业务数据和 main 未修改。
