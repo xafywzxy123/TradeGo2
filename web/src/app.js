@@ -11,7 +11,9 @@ import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleRepor
 import {makeReportSource,sourceStatusText} from './report-source.js';
 import {SnapshotChangedError} from './snapshot.js';
 import { calendarDays, groupTrades, shiftMonth, strategyBreakdown, strategyIdsOf, symbolBreakdown, tradeDay, tradeStatistics } from './analytics.js';
-import { imageStage, readImages, signImages, stages, uploadImage, validateImage } from './images.js';
+import { imageStage, readImages, signImages, stages, uploadImage, uploadQueuedImage, validateImage } from './images.js';
+import {attachmentStore,persistAttachedTrade,reconcileAttachedTrades,syncAttachedTrade,withAttachmentRemoval} from './attachment-queue.js';
+import {newImageFields,bindNewImages} from './new-image-picker.js';
 import { client, readStopHistory, writeStopHistory, deleteStopHistory, readTradeTags, readWorkspace, recoveryLanding, redirectTo, emailChangeLanding, emailChangeRedirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade, writeTradeWithStrategies, writeQueuedTrade } from './data.js';
 import { cashDelta, cashCents, usdCents, sumCents, fromCents, compareTrades, FinancialDataError, curves, money, serverInput, serverTime, summarize } from './metrics.js';
 
@@ -29,6 +31,7 @@ const recovering = () => state.authMode.startsWith('recovery') || state.authMode
 let loadVersion = 0;
 let chartObserver;
 let pendingSync;
+let newImages=null;
 let syncErrors = new Map();
 let offlineMode = false;
 let syncedAt=null;
@@ -48,6 +51,8 @@ function notice(target, value, error = false) {
 
 async function submit(form, action) {
   const button = form.querySelector('[type="submit"]');
+  if(form.dataset.saving==='true')return;
+  form.dataset.saving='true';
   button.disabled = true;
   notice(form, '');
   try {
@@ -56,6 +61,7 @@ async function submit(form, action) {
     notice(form, error.message || '操作失败，请重试。', true);
   } finally {
     button.disabled = false;
+    delete form.dataset.saving;
   }
 }
 
@@ -148,10 +154,12 @@ function storeFor(userId) {
 function syncFor(userId) {
   if (pendingSync?.userId === userId) return pendingSync.promise;
   const task = { userId };
-  task.promise = syncQueuedTrades(storeFor(userId), entry => {
-    if (state.user?.id !== userId) throw new Error('请重新登录原账号后同步。');
-    return writeQueuedTrade(userId, entry);
-  }).finally(() => {
+  const store=storeFor(userId),binary=attachmentStore(userId);
+  const guard=()=>{if(state.user?.id!==userId)throw Error('请重新登录原账号后同步。');};
+  task.promise = (async()=>{
+    await reconcileAttachedTrades(store,binary);guard();
+    return syncQueuedTrades(withAttachmentRemoval(store,binary),entry=>syncAttachedTrade({entry,binary,guard,writeTrade:e=>writeQueuedTrade(userId,e),writeImage:(id,item)=>uploadQueuedImage(userId,id,item)}));
+  })().finally(() => {
     if (pendingSync === task) pendingSync = null;
   });
   pendingSync = task;
@@ -163,6 +171,9 @@ async function refresh() {
   const userId = state.user?.id;
   if (!userId || recovering()) return;
   const store = storeFor(userId);
+  // Recover a committed binary bundle even if the browser closed before its marker was saved.
+  await reconcileAttachedTrades(store,attachmentStore(userId));
+  if(version!==loadVersion||state.user?.id!==userId)return;
   if (navigator.onLine) {
     // Only explicit server denial logs this session out. Network/older API failure
     // does not delete offline queues; RLS is the security boundary.
@@ -216,7 +227,7 @@ function renderPending(entries) {
   return `<section class="card"><div class="section-head"><h2>待同步交易</h2>
     <button id="retry-sync" ${navigator.onLine ? '' : 'disabled'}>重试同步</button></div>
     <ul class="catalog">${entries.map(entry => `<li><div><strong>${html(entry.payload.symbol_code)} · ${money(entry.payload.final_net_pnl)}</strong>
-      <p class="muted">${html(syncErrors.get(entry.id) || dateText(entry.queuedAt) + ' · 待同步')}</p></div></li>`).join('')}</ul></section>`;
+      <p class="muted">${entry.attachmentIds?.length?'含 '+entry.attachmentIds.length+' 张截图 · ':''}${html(syncErrors.get(entry.id) || dateText(entry.queuedAt) + ' · 待同步')}</p></div></li>`).join('')}</ul></section>`;
 }
 
 function renderOffline(workspace, entries) {
@@ -418,6 +429,7 @@ function render() {
     openEditor('清理已同步缓存','<p>仅移除当前账户在本设备的可重新下载的账户、周期和策略快照；不删除云端记录、待同步交易、截图、登录信息或应用离线文件。</p><p>清理后请联网刷新同步再离线使用。存在待同步交易时禁止清理。</p>','确认清理',()=>{
       if(state.user?.id!==userId)throw new Error('账户已切换，请重新操作。');
       if(!navigator.onLine||offlineMode)throw new Error('请联网后再清理。');
+      await reconcileAttachedTrades(storeFor(userId),attachmentStore(userId));
       return storeFor(userId).clearSyncedSnapshot();
     },undefined,undefined,undefined,removed=>{render();notice(root.querySelector('main'),removed?'已清理本设备的已同步快照。联网刷新可重新下载。':'没有可清理的已同步快照。');},false);
   });
@@ -509,6 +521,7 @@ function render() {
       }
       openEditor('永久删除检查',summary+'<p>确认其他设备没有待同步交易。提交后将锁定此交易，不能取消或恢复；后台完成后可重新生成该周期 PDF。已下载文件不会被远程擦除。</p><label>输入「永久删除」确认<input name="confirm_delete" autocomplete="off" required></label><label class="check"><input name="devices_synced" type="checkbox" required>我已确认其他设备的待同步交易已处理</label>','确认永久删除',async form=>{
         if(form.get('confirm_delete')!=='永久删除'||!form.has('devices_synced'))throw Error('请完整输入永久删除并确认同步状态。');
+        await reconcileAttachedTrades(storeFor(owner),attachmentStore(owner));
         if(state.user?.id!==owner||offlineMode||!navigator.onLine||storeFor(owner).list().length)throw Error('请联网并完成待同步交易后再操作。');
         const result=unwrap(await client.rpc('lock_my_trade_cleanup',{p_trade_id:trade.id,p_expected_version:trade.version,p_confirm:'PERMANENT_DELETE'}));
         if(result.trade_id!==trade.id||!['locked','cleaning','retry','verified'].includes(result.state))throw Error('任务结果未确认，请刷新删除任务状态。');
@@ -566,6 +579,7 @@ function render() {
     try{guard();}catch(error){notice(root.querySelector('main'),error.message,true);return;}
     openEditor('封存周期', `<p>封存「${html(title(cycle))}」后，将结算并锁定本期交易和资金流水。</p><p class="muted">其他设备的离线交易不能由本机自动检测。请先确认所有设备已完成同步。</p><label class="check"><input name="devices_synced" type="checkbox" required>我已确认其他设备没有待同步交易</label>`,
       '确认封存', async form => {
+        await reconcileAttachedTrades(storeFor(owner),attachmentStore(owner));
         guard();
         if(!form.has('devices_synced'))throw Error('请确认其他设备已完成同步。');
         return unwrap(await client.rpc('archive_trading_cycle', { p_cycle_id: cycle.id }));
@@ -1249,6 +1263,7 @@ function installInstructions() {
 }
 
 function openEditor(heading, body, actionLabel, action, secondary, secondaryLabel = '移入回收站', secondaryDescription = '这笔交易将从统计中移除，可以在回收站恢复。', afterSave, refreshAfterSave=true) {
+  newImages?.dispose();newImages=null;
   dialog.classList.remove('trade-sheet','detail-sheet');
   dialog.innerHTML = `<form><div class="section-head"><h2 id="dialog-title">${heading}</h2>
     <button type="button" id="close-dialog" aria-label="关闭">×</button></div>
@@ -1258,7 +1273,7 @@ function openEditor(heading, body, actionLabel, action, secondary, secondaryLabe
   dialog.setAttribute('aria-labelledby', 'dialog-title');
   const form = dialog.querySelector('form');
   const close = dialog.querySelector('#close-dialog');
-  close.onclick = () => dialog.close();
+  close.onclick = () => {if(form.dataset.saving!=='true')dialog.close();};
   if (action) form.onsubmit = event => {
     event.preventDefault();
     submit(form, async data => {
@@ -1373,6 +1388,7 @@ function tradeDetail(trade){
 }
 function tradeEditor(trade, recycled = false) {
   const workspace = state.workspace;
+  const owner=state.user.id;
   const cycleId = trade?.cycle_id ?? state.cycle;
   const active = workspace.cycles.some(c => c.id === cycleId && c.status === 'active');
   if (recycled) {
@@ -1416,7 +1432,7 @@ function tradeEditor(trade, recycled = false) {
     </div></details>
     </fieldset>
     ${trade ? `<details id="trade-stops"><summary>移动止损历史</summary><p class="muted">按移动时间排序；前一价格来自初始止损或上一条记录。不会自动修改初始风险、最终止损或 R 值。</p><div class="stop-list"></div>${active?`<div class="stop-editor"><label>移动后止损价格<input type="number" step="any" data-stop-price></label><label>移动时间 · UTC+2<input type="datetime-local" data-stop-time></label><label>移动原因（选填）<textarea maxlength="500" data-stop-note rows="2"></textarea></label><button type="button" data-stop-save>新增止损记录</button><button type="button" data-stop-cancel>清空输入</button></div>`:''}<p role="status"></p></details>`:'<p class="muted">保存交易后可添加移动止损历史。</p>'}
-    ${trade ? '<details id="trade-tags"><summary>错误标签</summary><div class="tag-links"></div><p role="status"></p></details><details id="trade-images"><summary>交易截图</summary><div class="images"></div><p role="status"></p></details>' : ''}`, '保存交易', active ? async data => {
+    ${trade ? '<details id="trade-tags"><summary>错误标签</summary><div class="tag-links"></div><p role="status"></p></details><details id="trade-images"><summary>交易截图</summary><div class="images"></div><p role="status"></p></details>' : active?newImageFields():''}`, '保存交易', active ? async data => {
       const optional = key => data.get(key) || null;
       const time = key => data.get(key) === serverInput(trade?.[key]) ? trade?.[key] ?? null : serverTime(data.get(key));
       const opened = time('opened_at');
@@ -1442,7 +1458,15 @@ function tradeEditor(trade, recycled = false) {
       }
       const strategyIds = data.getAll('strategy_ids');
       if (trade) {await writeTradeWithStrategies(payload, trade, strategyIds);return trade.id;}
-      const id=crypto.randomUUID();storeFor(state.user.id).put({ id, queuedAt: new Date().toISOString(), payload, strategyIds });return id;
+      if(state.user?.id!==owner)throw Error('登录账户已变化，未保存交易。');
+      const id=crypto.randomUUID(),entry={id,queuedAt:new Date().toISOString(),payload,strategyIds};
+      const selected=newImages?.items()??[];
+      if(selected.length){
+        newImages.lock(true);
+        try{await persistAttachedTrade(storeFor(owner),attachmentStore(owner),entry,selected);}
+        catch(error){newImages?.lock(false);throw Error('本机未能保存待上传截图，交易尚未提交。请释放空间或移除图片后重试。');}
+      }else storeFor(owner).put(entry);
+      return id;
     } : null, trade && active ? () => writeTrade({ deleted_at: new Date().toISOString() }, trade) : undefined, undefined, undefined, id=>{const saved=state.workspace?.trades.find(t=>t.id===id&&!t.deleted_at);if(saved&&!offlineMode)tradeDetail(saved);});
   dialog.classList.add('trade-sheet');
   const stops = dialog.querySelector('#trade-stops');
@@ -1451,6 +1475,8 @@ function tradeEditor(trade, recycled = false) {
   if (tagDetails) bindTradeTags(tagDetails, trade, active);
   const imageDetails = dialog.querySelector('#trade-images');
   if (imageDetails) bindTradeImages(imageDetails, trade, active, state.user.id);
+  const picker=dialog.querySelector('#new-trade-images');
+  if(picker)newImages=bindNewImages(picker);
 
 }
 
@@ -1520,6 +1546,8 @@ for (const event of ['online', 'offline']) {
     if (state.user && !recovering() && !dialog.open) refresh().catch(workspaceError);
   });
 }
+dialog.addEventListener('cancel',event=>{if(dialog.querySelector('form')?.dataset.saving==='true')event.preventDefault();});
 dialog.addEventListener('close', () => {
+  if(!dialog.open){newImages?.dispose();newImages=null;}
   if (state.user && !recovering() && navigator.onLine && offlineMode) refresh().catch(workspaceError);
 });

@@ -46,3 +46,36 @@ export async function uploadImage(userId, tradeId, stage, file) {
   if (cleanup.error) throw new Error('截图关联失败，且未能清理上传文件。');
   throw error;
 }
+
+// Stable object path and metadata UUID for a user-submitted attachment task.
+// Never overwrite an existing object or remove it on an ambiguous response.
+async function equalImageBytes(a,b){
+ if(a.size!==b.size)return false;
+ const [x,y]=await Promise.all([a.arrayBuffer(),b.arrayBuffer()]);
+ const aa=new Uint8Array(x),bb=new Uint8Array(y);return aa.every((v,i)=>v===bb[i]);
+}
+export async function uploadQueuedImage(userId,tradeId,item){
+ const {id,stage,file}=item;validateImage(file);
+ if(!Object.hasOwn(stages,stage)||!/^[0-9a-f-]{36}$/i.test(id))throw Error('截图任务格式不合法。');
+ const path=[userId,tradeId,stage,id+'.'+formats[file.type]].join('/');
+ const metadata={id,trade_id:tradeId,storage_path:path,file_name:[...file.name].slice(0,200).join(''),size_bytes:file.size};
+ const find=()=>client.from('trade_images').select('id,trade_id,storage_path,file_name,size_bytes').eq('storage_path',path).maybeSingle();
+ const matches=row=>row&&Object.entries(metadata).every(([k,v])=>row[k]===v);
+ const verifyObject=async()=>{
+  const stored=unwrap(await bucket.download(path));
+  if(!await equalImageBytes(stored,file))throw Error('服务器截图与本地任务内容不同，未覆盖原文件。');
+ };
+ const existing=unwrap(await find());
+ if(existing){
+  if(!matches(existing))throw Error('截图任务与已有记录冲突。');
+  await verifyObject();return;
+ }
+ const uploaded=await bucket.upload(path,file,{contentType:file.type,upsert:false});
+ if(uploaded.error)await verifyObject(); // prior upload may have succeeded despite a lost response
+ const linked=await client.from('trade_images').insert(metadata);
+ if(linked.error){
+  const row=unwrap(await find());if(!matches(row))throw linked.error;
+ }
+ const confirmed=unwrap(await find());
+ if(!matches(confirmed))throw Error('截图关联未得到服务器确认，任务已保留。');
+}

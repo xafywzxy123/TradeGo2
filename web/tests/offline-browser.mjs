@@ -27,6 +27,8 @@ const reportObjects = new Map();
 const reportWrites = [];
 const imageFixtures=[];
 let imageFixtureBytes=null;
+const uploadedImageObjects=new Map();
+let failQueuedImageMetadata=false;
 let reportRevision='report.pdf';
 let onReportStopRead=null;
 let atomicEnabled=false,atomicReads=0,atomicDetailReads=0,legacyDetailReads=0;
@@ -104,11 +106,25 @@ try {
     }
     if(url.pathname.endsWith('/trade_images')){
       legacyDetailReads++;
-      const tradeId=url.searchParams.get('trade_id')?.slice(3);
-      return send(imageFixtures.filter(row=>row.trade_id===tradeId));
+      const tradeId=url.searchParams.get('trade_id')?.slice(3),path=url.searchParams.get('storage_path')?.slice(3);
+      if(request.method()==='POST'){
+        const row=request.postDataJSON();
+        if(failQueuedImageMetadata){failQueuedImageMetadata=false;return route.fulfill({status:503,json:{message:'fixture metadata unavailable'}});}
+        assert.ok(!imageFixtures.some(i=>i.storage_path===row.storage_path),'duplicate image metadata');
+        imageFixtures.push({...row,version:1,created_at:new Date().toISOString()});return send(null);
+      }
+      const rows=imageFixtures.filter(row=>(!tradeId||row.trade_id===tradeId)&&(!path||row.storage_path===path));
+      return send(rows);
     }
     if(url.pathname.includes('/storage/v1/object/')&&url.pathname.includes('/trade-images/')){
       const key=url.pathname.split('/trade-images/')[1];
+      if(request.method()==='POST'||request.method()==='PUT'){
+        if(uploadedImageObjects.has(key))return route.fulfill({status:409,json:{message:'already exists'}});
+        const body=request.postDataBuffer(),signature=Buffer.from([137,80,78,71,13,10,26,10]);
+        const start=body.indexOf(signature),end=body.indexOf(Buffer.from('IEND'),start)+8;
+        assert.ok(start>=0&&end>start);uploadedImageObjects.set(key,body.subarray(start,end));return send({Key:'trade-images/'+key});
+      }
+      if(request.method()==='GET'&&uploadedImageObjects.has(key))return route.fulfill({status:200,contentType:'image/png',body:uploadedImageObjects.get(key)});
       if(request.method()==='GET'&&imageFixtureBytes&&imageFixtures.some(row=>row.storage_path===key)){
         return route.fulfill({status:200,contentType:'image/png',body:imageFixtureBytes});
       }
@@ -790,6 +806,34 @@ try {
   assert.equal(await page.locator('[data-delete-preview]').count(),0);
   await page.screenshot({path:'ui-screenshots/mobile-cleanup-task.png',fullPage:true});
   console.log('PASS: disabled deletion default, typed confirmation, task acceptance and locked recycle UI');
+  // New trade selection supports multiple batches, classification and removal.
+  await page.getByRole('button',{name:'首页',exact:true}).click();
+  await page.locator('.floating').click();
+  const selection=page.locator('#new-trade-images');
+  await selection.waitFor();
+  await page.locator('[name=final_net_pnl]').fill('0.01');
+  const uploadFixture=i=>({name:'new-image-'+i+'.png',mimeType:'image/png',buffer:imageFixtureBytes});
+  await selection.locator('[data-new-files]').setInputFiles(Array.from({length:13},(_,i)=>uploadFixture(i)));
+  await selection.locator('[data-new-stage]').selectOption('exit');
+  await selection.locator('[data-new-files]').setInputFiles([uploadFixture(13),uploadFixture(14)]);
+  await selection.getByRole('button',{name:'移除',exact:true}).last().click();
+  await selection.getByText('14 张 · 2/2',{exact:true}).waitFor();
+  failQueuedImageMetadata=true;
+  const insertBefore=insertRequests;
+  await page.getByRole('button',{name:'保存交易',exact:true}).click();
+  await page.getByRole('heading',{name:'交易详情',exact:true}).waitFor();
+  await page.getByRole('button',{name:'关闭',exact:true}).click();
+  await page.getByText('含 14 张截图',{exact:false}).waitFor();
+  assert.equal(insertRequests,insertBefore+1);
+  await page.reload();
+  await page.getByRole('button',{name:'首页',exact:true}).waitFor();
+  await page.waitForFunction(()=>!document.querySelector('.sync-status')?.textContent.includes('待同步'));
+  assert.equal(insertRequests,insertBefore+1,'attachment retry must not create a duplicate trade');
+  assert.equal(uploadedImageObjects.size,14);
+  const newImages=imageFixtures.filter(i=>i.file_name?.startsWith('new-image-'));
+  assert.equal(newImages.length,14);assert.equal(new Set(newImages.map(i=>i.storage_path)).size,14);
+  assert.equal(newImages.filter(i=>i.storage_path.includes('/exit/')).length,1);
+  console.log('PASS: new trade 14 attachments, partial response failure, reload recovery and no duplicate trade/image');
 
 } finally {
   try{for(const path of hiddenAssets)await rename(path+'.test-hidden',path);}

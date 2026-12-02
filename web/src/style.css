@@ -211,3 +211,5 @@ dialog{border-radius:16px;background:#1b2028}.dialog-actions{position:sticky;bot
 @media(min-width:768px) and (max-width:900px){
  .shell:has(.page-trades)~.floating,.shell:has(.page-overview)~.floating{left:12px;width:138px;bottom:18px;padding:10px 6px;font-size:13px}
 }
+
+#new-trade-images .image-grid figcaption{display:grid;gap:6px}#new-trade-images .image-grid select,#new-trade-images .image-grid button{width:100%;min-width:0}#new-trade-images [data-new-status]:empty{display:none}#new-trade-images .image-controls{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}

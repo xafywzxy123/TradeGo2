@@ -147,3 +147,23 @@ test('manual synced snapshot cleanup never deletes queues, auth, other account o
  assert.equal(first.snapshot(),null);assert.equal(first.clearSyncedSnapshot(),false);
  assert.ok(other.snapshot());assert.equal(storage.getItem('sb-auth-token'),'fixture');assert.equal(storage.getItem('image-pending'),'fixture');
 });
+
+import {persistAttachedTrade,reconcileAttachedTrades,syncAttachedTrade,withAttachmentRemoval} from '../src/attachment-queue.js';
+test('submitted attachment bundles recover missing marker and retry same trade and image IDs',async()=>{
+ const store=offlineStore(memoryStorage(),'owner'),bundles=new Map();
+ const binary={put:async b=>bundles.set(b.id,structuredClone(b)),list:async()=>[...bundles.values()],get:async id=>bundles.get(id),remove:async id=>bundles.delete(id)};
+ const e=entry('attached'),items=Array.from({length:35},(_,i)=>({id:'image-'+i,stage:'entry',file:new Blob(['test'])}));
+ await persistAttachedTrade({...store,put:()=>{throw Error('quota');}},binary,e,items);
+ assert.equal(store.list().length,0);
+ await reconcileAttachedTrades(store,binary);assert.equal(store.list()[0].attachmentIds.length,35);
+ const trades=new Set(),uploaded=new Set();
+ let fail=true;
+ const write=row=>syncAttachedTrade({entry:row,binary,guard:()=>{},writeTrade:async e=>trades.add(e.id),writeImage:async(id,img)=>{uploaded.add(img.id);if(img.id==='image-17'&&fail)throw Error('lost response');}});
+ const wrapped=withAttachmentRemoval(store,binary);
+ assert.equal((await syncQueuedTrades(wrapped,write)).size,1);assert.equal(bundles.size,1);assert.equal(store.list().length,1);
+ fail=false;assert.equal((await syncQueuedTrades(wrapped,write)).size,0);
+ assert.equal(trades.size,1);assert.equal(uploaded.size,35);assert.equal(bundles.size,0);assert.equal(store.list().length,0);
+});
+test('missing binary bundle fails before any cloud trade write',async()=>{
+ await assert.rejects(()=>syncAttachedTrade({entry:{...entry('missing'),attachmentIds:['x']},binary:{get:async()=>null},guard:()=>{},writeTrade:async()=>assert.fail('trade written'),writeImage:async()=>assert.fail('image written')}),/截图缺失/);
+});

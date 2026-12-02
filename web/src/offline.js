@@ -31,7 +31,7 @@ export async function syncQueuedTrades(store, write) {
   for (const entry of store.list()) {
     try {
       await write(entry);
-      store.remove(entry.id);
+      await store.remove(entry.id);
     } catch (error) {
       failed.set(entry.id, error.message || '服务器未确认这笔交易。');
     }
