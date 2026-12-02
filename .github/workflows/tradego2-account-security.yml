@@ -2,7 +2,7 @@ name: TradeGo 2.0 isolated account security candidate
 on:
   push:
     branches: [feature/ui-44.9.1]
-    paths: ['supabase/**', 'web/src/metrics.js', 'web/src/analytics.js', 'web/src/dashboard.js', 'web/src/data.js', 'web/src/financial-wire.js', 'web/src/atomic-workspace.js', 'web/src/snapshot.js', 'web/src/pagination.js', 'web/src/report-analysis.js', 'web/src/report-publication.js', 'web/src/managed-report.js', 'web/src/analytics-view.js', 'web/src/queued-image-upload.js', 'web/src/attachment-queue.js', 'web/src/offline.js', '.github/workflows/tradego2-account-security.yml']
+    paths: ['supabase/**', 'web/src/metrics.js', 'web/src/analytics.js', 'web/src/dashboard.js', 'web/src/data.js', 'web/src/financial-wire.js', 'web/src/atomic-workspace.js', 'web/src/snapshot.js', 'web/src/pagination.js', 'web/src/report-analysis.js', 'web/src/report-publication.js', 'web/src/managed-report.js', 'web/src/analytics-view.js', 'web/src/queued-image-upload.js', 'web/src/attachment-queue.js', 'web/src/offline.js', '.github/workflows/tradego2-account-security.yml', 'docs/release-candidate-45.8.1.md']
   workflow_dispatch:
 permissions:
   contents: read
@@ -140,6 +140,7 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/atomic-workspace-security.sql
           echo "PASS: generated migration apply, rollback and reapply in disposable stack"
           psql -X -v ON_ERROR_STOP=1 --single-transaction -f supabase/candidates/report-publication-45.7.4.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/report-publication-security.sql
           # Package only the verified candidate, not a formal production migration.
           cp supabase/candidates/report-publication-45.7.4.sql "$RUNNER_TEMP/tradego2-release-candidate/"
           (cd "$RUNNER_TEMP/tradego2-release-candidate" && sha256sum *.sql > SHA256SUMS)
