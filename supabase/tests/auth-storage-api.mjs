@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { createClient } from '@supabase/supabase-js';
+import { createRequire } from 'node:module';
+const require = createRequire(new URL('../../web/package.json',import.meta.url));
+const { createClient } = require('@supabase/supabase-js');
 
 const { TRADEGO_URL: url, TRADEGO_KEY: key, TRADEGO_FIXTURES: raw } = process.env;
 assert(url && key && raw, 'Provide project URL, publishable key and two disposable test accounts');
+assert(new URL(url).origin==='https://bdzujkqrlfaafpqapwbo.supabase.co' ||
+  (process.env.TRADEGO_ISOLATED_REPLAY==='1' && new URL(url).origin==='http://127.0.0.1:54321'),
+  'Refuse unexpected project');
 const fixtures = JSON.parse(raw);
 assert.equal(fixtures.length, 2);
-assert(fixtures.every(f => /^tg-[0-9a-f]{20}@example\.invalid$/.test(f.email)));
+assert(fixtures.every(f => /^tg-[0-9a-f]{20}@example\.invalid$/.test(f.email) && f.id && f.password));
+assert.notEqual(fixtures[0].id,fixtures[1].id);
 const clients = Array.from({length: 3}, () => createClient(url, key, {
     auth: { autoRefreshToken: false, persistSession: false, detectSessionInUrl: false },
 }));
@@ -27,7 +33,7 @@ async function clean() {
         if (result.error) failures.push(result.error.message);
     }
     for (const client of [owner, other]) {
-        const result = await client.auth.signOut();
+        const result = await client.auth.signOut({scope:'local'});
         if (result.error && result.error.name !== 'AuthSessionMissingError') failures.push(result.error.message);
     }
     assert.deepEqual(failures, [], 'Fixture cleanup failed');
@@ -35,7 +41,7 @@ async function clean() {
 
 try {
     for (const [index, fixture] of fixtures.entries()) {
-        const signedIn = ok(await clients[index].auth.signInWithPassword(fixture), 'Password login');
+        const signedIn = ok(await clients[index].auth.signInWithPassword({email:fixture.email,password:fixture.password}), 'Password login');
         assert.equal(signedIn.user.id, fixture.id);
         const tags = ok(await clients[index].from('mistake_tags').select('id,is_preset'), 'Preset tags');
         assert.equal(tags.length, 20);

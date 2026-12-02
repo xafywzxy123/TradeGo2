@@ -73,6 +73,24 @@ jobs:
           test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select count(*) from auth.users")" = 0
           psql -X -v ON_ERROR_STOP=1 -v isolated_replay=1 -f supabase/tests/rehearse-session-column-removal.sql
           echo "PASS: isolated full Supabase migration replay and SQL regression"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Install locked API test dependencies
+        working-directory: web
+        run: npm ci --no-audit --no-fund
+      - name: Test actual isolated Auth, Storage and independent sessions
+        env:
+          TRADEGO_ISOLATED_REPLAY: '1'
+        run: |
+          set -euo pipefail
+          umask 077
+          status_file="$RUNNER_TEMP/tradego2-local-status.json"
+          trap 'rm -f "$status_file"' EXIT
+          (cd "$RUNNER_TEMP/tradego2-replay" && supabase status --output json) > "$status_file"
+          node supabase/tests/isolated-api-acceptance.mjs "$status_file"
       - name: Stop isolated stack
         if: always()
         run: |

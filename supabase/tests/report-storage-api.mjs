@@ -8,7 +8,9 @@ const { createClient } = require('@supabase/supabase-js');
 const { PDFDocument } = require('pdf-lib');
 const { TRADEGO_URL: url, TRADEGO_KEY: key, TRADEGO_FIXTURES: raw, TRADEGO_TEST_ADMIN_KEY: adminKey } = process.env;
 assert(url && key && raw && adminKey, 'Provide new-project URL, publishable key, two disposable fixture accounts and server-only cleanup key');
-assert.equal(new URL(url).origin, 'https://bdzujkqrlfaafpqapwbo.supabase.co', 'Refuse to run against another project');
+assert(new URL(url).origin==='https://bdzujkqrlfaafpqapwbo.supabase.co' ||
+  (process.env.TRADEGO_ISOLATED_REPLAY==='1' && new URL(url).origin==='http://127.0.0.1:54321'),
+  'Refuse unexpected project');
 const fixtures = JSON.parse(raw);
 assert.equal(fixtures.length, 2);
 assert(fixtures.every(f => /^tg-[0-9a-f]{20}@example\.invalid$/.test(f.email) && f.id && f.password));
@@ -67,7 +69,7 @@ try {
     }
   }
   for(const c of [owner,other]){
-    const result=await c.auth.signOut();
+    const result=await c.auth.signOut({scope:'local'});
     if(result.error && result.error.name!=='AuthSessionMissingError') failures.push('fixture sign-out failed');
   }
   assert.deepEqual(failures,[],'fixture cleanup failed');
