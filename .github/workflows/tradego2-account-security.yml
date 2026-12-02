@@ -142,7 +142,7 @@ jobs:
           trap 'rm -f "$status_file"' EXIT
           (cd "$RUNNER_TEMP/tradego2-replay" && supabase status --output json) > "$status_file"
           node supabase/tests/isolated-edge-cron.mjs "$status_file" "$RUNNER_TEMP/tradego2-replay/supabase/functions/.env"
-          TRADEGO_SESSION_CANDIDATE=1 node supabase/tests/isolated-api-acceptance.mjs "$status_file"
+          TRADEGO_SESSION_CANDIDATE=1 node supabase/tests/isolated-api-acceptance.mjs "$status_file" "$RUNNER_TEMP/tradego2-replay/supabase/functions/.env"
       - name: Stop isolated stack
         if: always()
         run: |
