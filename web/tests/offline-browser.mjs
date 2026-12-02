@@ -370,7 +370,31 @@ try {
   }
   await page.setViewportSize({width:390,height:844});
   await page.getByRole('button',{name:'更多',exact:true}).click();
-  await page.getByRole('button',{name:'导出报告',exact:true}).click();
+  await page.getByRole('button',{name:'设置',exact:true}).click();
+  assert.equal(await page.locator('.settings-section').count(),6);
+  await page.screenshot({path:'ui-screenshots/mobile-settings.png',fullPage:true});
+  await page.getByRole('button',{name:'更多',exact:true}).click();
+  await page.getByRole('button',{name:'回收站',exact:true}).click();
+  assert.equal(await page.locator('.recycle-item').count(),1);
+  await page.locator('#recycle-symbol').selectOption('BTCUSD');
+  assert.equal(await page.locator('.recycle-item').count(),0);
+  await page.locator('#recycle-symbol').selectOption('');
+  await page.locator('#recycle-all').click();
+  await page.locator('#recycle-restore').click();
+  await page.getByRole('heading',{name:'批量恢复交易',exact:true}).waitFor();
+  await page.getByRole('button',{name:'关闭',exact:true}).click();
+  await page.locator('#recycle-clear').click();
+  await page.screenshot({path:'ui-screenshots/mobile-recycle.png',fullPage:true});
+  await page.getByRole('button',{name:'更多',exact:true}).click();
+  await page.getByRole('button',{name:'数据中心',exact:true}).click();
+  assert.equal(await page.locator('.data-metrics .metric').count(),3);
+  await page.screenshot({path:'ui-screenshots/mobile-data-center.png',fullPage:true});
+  for(const width of [320,820,1280]){
+    await page.setViewportSize({width,height:844});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'data center overflow at '+width);
+    if(width===1280)await page.screenshot({path:'ui-screenshots/desktop-data-center.png',fullPage:true});
+  }
+  await page.setViewportSize({width:390,height:844});
   console.log('PASS: responsive restored UI navigation, dashboard, trade filters, analytics, 320/390/820/1280 layouts');
   const reportForm = page.locator('#report-form');
   assert.equal(await reportForm.locator('[name=format]').count(),0,'only PDF reports are supported');
