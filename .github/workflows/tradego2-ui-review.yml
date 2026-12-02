@@ -27,7 +27,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci --no-audit --no-fund
-      - run: node --test tests/offline.test.mjs tests/dashboard.test.mjs
+      - run: node --test tests/offline.test.mjs tests/dashboard.test.mjs tests/analytics-view.test.mjs
       - run: npm run build
       - run: node scripts/check-pwa.mjs
       - name: Install browser test runner

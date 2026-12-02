@@ -286,6 +286,21 @@ try {
   await page.locator('[data-trade-symbol=""]').click();
   await page.getByRole('button',{name:'分析',exact:true}).click();
   await page.locator('.analysis-details').waitFor();
+  assert.equal(await page.locator('.analysis-kpis .metric').count(),6);
+  assert.equal(await page.locator('.analysis-extra .metric').count(),4);
+  await page.locator('#analysis-symbol').selectOption('BTCUSD');
+  assert.equal(await page.locator('.analysis-kpis .metric').first().locator('strong').textContent(),'-$5.00');
+  await page.locator('#analysis-direction').selectOption('short');
+  await page.locator('#analysis-reset').click();
+  await page.locator('[data-analysis-period="week"]').click();
+  await page.locator('#analysis-group-select').selectOption('2026-11-30');
+  assert.equal(await page.locator('#analysis-group-detail .trade-row').count(),3);
+  await page.locator('#analysis-group-select').selectOption('');
+  await page.locator('[data-analysis-period="day"]').click();
+  await page.locator('#analysis-scope').selectOption('date');
+  await page.locator('#analysis-from').fill('2026-12-01');
+  await page.locator('#analysis-to').fill('2026-12-01');
+  await page.locator('#analysis-reset').click();
   await page.screenshot({path:'ui-screenshots/mobile-analytics.png',fullPage:true});
   for(const width of [320,390,820,1280]){
     await page.setViewportSize({width,height:844});
@@ -296,6 +311,10 @@ try {
     await page.getByRole('button',{name:'交易记录',exact:true}).first().click();
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'trades overflow at '+width);
     if(width===1280){await page.locator('[data-trade="'+modern.id+'"]').click();await page.locator('#side-detail').waitFor();await page.screenshot({path:'ui-screenshots/desktop-trades.png',fullPage:true});}
+    await page.getByRole('button',{name:'分析',exact:true}).click();
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'analytics overflow at '+width);
+    if(width===820)await page.screenshot({path:'ui-screenshots/tablet-analytics.png',fullPage:true});
+    if(width===1280)await page.screenshot({path:'ui-screenshots/desktop-analytics.png',fullPage:true});
   }
   await page.setViewportSize({width:390,height:844});
   await page.getByRole('button',{name:'更多',exact:true}).click();
