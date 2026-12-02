@@ -18,7 +18,7 @@ const symbols = ['XAUUSD', 'BTCUSD', 'ETHUSD'];
 const strategyActive = s => s.is_active !== false && !s.deleted_at;
 const strategyDirection = { long: '做多', short: '做空', both: '双向' };
 const cashTypes = { deposit: '存入', withdrawal: '取出', adjustment: '调整' };
-const state = { user: null, workspace: null, cycle: null, page: 'overview', authMode: recoveryLanding ? 'recoveryPending' : 'login', period: 'day', allAnalytics: false, analyticsSymbol: '', analyticsStrategy: '', month: null, day: null, more: false, tradeSymbol: '', tradeDirection: '', tradeResult: '', tradeSearch: '', dashboardRange:'all', dashboardDay:null, tradeSelected:null, tradePage:1, tradePageSize:10, tradeFrom:'', tradeTo:'', analysisScope:'cycle', analysisFrom:'', analysisTo:'', analysisDirection:'', analysisStrategies:[], analysisGroup:'', analysisEquityCycle:null, calendarMode:'month' };
+const state = { user: null, workspace: null, cycle: null, page: 'overview', authMode: recoveryLanding ? 'recoveryPending' : 'login', period: 'day', allAnalytics: false, analyticsSymbol: '', analyticsStrategy: '', month: null, day: null, more: false, tradeSymbol: '', tradeDirection: '', tradeResult: '', tradeSearch: '', dashboardRange:'all', dashboardDay:null, tradeSelected:null, tradePage:1, tradePageSize:10, tradeFrom:'', tradeTo:'', analysisScope:'cycle', analysisFrom:'', analysisTo:'', analysisDirection:'', analysisStrategies:[], analysisGroup:'', analysisEquityCycle:null, calendarMode:'month', libraryMode:'strategies', libraryStatus:'all', librarySearch:'', cashFilter:'' };
 let recoveryUserId = null;
 const recovering = () => state.authMode.startsWith('recovery');
 let loadVersion = 0;
@@ -297,8 +297,8 @@ function render() {
     ${renderPending(entries)}
     ${state.page==='overview'?renderDashboard(cycle,account,live,flows,points,metric,dashRows):''}
     ${state.page==='trades'?renderTradeFilters()+metricCards([['总交易笔数',filtered.length],['总净盈亏',money(filteredStats.net),pnlTone(filteredStats.net)],['胜率',rateText(filteredStats.winRate)],['PF',pfText(filteredStats.profitFactor)]],'trade-metrics'):''}
-    ${state.page === 'funds' ? renderFunds(cycle, account, flows, points.at(-1).equity) :
-    state.page === 'library' ? renderLibrary(strategies, tags) :
+    ${state.page === 'funds' ? renderFunds(cycle, account, flows, points, cycles, live) :
+    state.page === 'library' ? renderLibrary(strategies, tags, trades.filter(t=>!t.deleted_at)) :
     state.page === 'analytics' ? renderAnalytics(analysisTrades, strategies, tags, equityCycles, equityCycle, equityRows) :
     state.page === 'calendar' ? renderCalendar(live, month, state.day, today) :
     state.page === 'reports' ? renderReports(cycle) : state.page==='overview'?'': state.page==='trades'?renderTradePage(pageTrades,selectedTrade,filtered.length,pageCount): `<section class="card"><div class="section-head"><h2>${recycled ? '已删除交易' : state.page === 'overview' ? '最近交易' : '全部交易'}</h2>
@@ -381,8 +381,20 @@ function render() {
   bind('#retry-sync', () => refresh().catch(workspaceError));
   bind('#new-trade', () => tradeEditor());
   bind('#new-cycle', () => cycleEditor(cycles[0], account));
+  bind('#fund-new-cycle',()=>cycleEditor(cycles[0],account));
+  bind('#fund-archive',()=>root.querySelector('#archive')?.click());
   bind('#new-cash', () => cashEditor(cycle));
   bind('#account-capital', () => accountCapitalEditor(account));
+  root.querySelectorAll('[data-library-mode]').forEach(button=>button.onclick=()=>{state.libraryMode=button.dataset.libraryMode;state.librarySearch='';state.libraryStatus='all';render();});
+  const librarySearch=root.querySelector('#library-search');
+  if(librarySearch)librarySearch.onchange=()=>{state.librarySearch=librarySearch.value;render();};
+  const libraryStatus=root.querySelector('#library-status');
+  if(libraryStatus)libraryStatus.onchange=()=>{state.libraryStatus=libraryStatus.value;render();};
+  const cashFilter=root.querySelector('#cash-filter');
+  if(cashFilter)cashFilter.onchange=()=>{state.cashFilter=cashFilter.value;render();};
+  root.querySelectorAll('[data-history-cycle]').forEach(button=>button.onclick=()=>{
+    state.cycle=button.dataset.historyCycle;state.month=state.day=state.dashboardDay=null;state.tradePage=1;state.tradeSelected=null;state.analysisGroup='';state.analysisEquityCycle=null;render();window.scrollTo(0,0);
+  });
   bind('#new-strategy', () => strategyEditor());
   bind('#new-tag', () => tagEditor());
   root.querySelectorAll('[data-strategy]').forEach(button => button.onclick = () =>
@@ -717,17 +729,30 @@ function bindReports(cycle) {
   };
 }
 
-function renderLibrary(strategies, tags) {
-  const orderedStrategies = [...strategies].sort((a, b) => Number(strategyActive(b)) - Number(strategyActive(a)));
-  return `<section class="card"><div class="section-head"><h2>交易策略</h2>
-    <button class="primary" id="new-strategy">新增策略</button></div>
-    ${orderedStrategies.length ? `<ul class="catalog">${orderedStrategies.map(s => `<li>
-      <div><strong>${html(s.name)}</strong><p class="muted">${strategyActive(s) ? '已启用' : '已停用'}${s.symbol_codes?.length ? ' · ' + html(s.symbol_codes.join(' / ')) : ''}${s.direction ? ' · ' + html(strategyDirection[s.direction]) : ''}</p>${s.description ? `<p class="muted">${html(s.description)}</p>` : ''}</div>
-      <button data-strategy="${html(s.id)}">编辑</button></li>`).join('')}</ul>` : '<div class="empty">还没有交易策略</div>'}</section>
-    <section class="card"><div class="section-head"><h2>错误标签</h2><button class="primary" id="new-tag">新增标签</button></div>
-    <ul class="catalog">${tags.map(tag => `<li><div><strong>${html(tag.name)}</strong>
-      <p class="muted">${html(tag.category)}${tag.is_active ? '' : ' · 已停用'}</p></div>
-      <button data-tag="${html(tag.id)}">编辑</button></li>`).join('')}</ul></section>`;
+function renderLibrary(strategies,tags,trades){
+ const isStrategies=state.libraryMode==='strategies';
+ const all=isStrategies?strategies:tags;
+ const enabled=item=>isStrategies?strategyActive(item):item.is_active;
+ const count=all.filter(enabled).length;
+ const filtered=all.filter(item=>(state.libraryStatus==='all'||(state.libraryStatus==='active')===Boolean(enabled(item)))&&[item.name,item.description,item.category].some(v=>String(v??'').toLowerCase().includes(state.librarySearch.trim().toLowerCase())));
+ const controls='<div class="library-switch range-tabs"><button data-library-mode="strategies" aria-pressed="'+isStrategies+'">策略管理</button><button data-library-mode="tags" aria-pressed="'+!isStrategies+'">错误标签</button></div>'+
+ '<section class="card library-header"><div class="section-head"><div><h2>'+(isStrategies?'交易策略':'错误标签')+'</h2><p class="muted">全部 '+all.length+' · 启用 '+count+' · 停用 '+(all.length-count)+'</p></div><button class="primary" id="'+(isStrategies?'new-strategy':'new-tag')+'">'+(isStrategies?'＋ 新增策略':'＋ 新增标签')+'</button></div><div class="filters library-filters"><label>搜索<input type="search" id="library-search" value="'+html(state.librarySearch)+'" placeholder="名称或说明"></label><label>状态<select id="library-status">'+[['all','全部'],['active','已启用'],['inactive','已停用']].map(([id,label])=>'<option value="'+id+'" '+(state.libraryStatus===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label></div><p class="muted chart-note">'+(isStrategies?'可为一笔交易选择零个、一个或多个策略；停用后历史关联仍保留。':'系统预设 20 个错误标签，新用户自动初始化；支持自定义、改名、停用与重新启用，不支持永久删除。')+'</p></section>';
+ const status=item=>'<span class="library-status '+(enabled(item)?'active-status':'inactive-status')+'">'+(enabled(item)?'已启用':'已停用')+'</span>';
+ const stats=rows=>{const m=tradeStatistics(rows);return '<div class="library-stats"><div><small>关联交易</small><b>'+rows.length+' 笔</b></div><div><small>净盈亏</small><b class="'+pnlTone(m.net)+'">'+money(m.net)+'</b></div><div><small>胜率</small><b>'+rateText(m.winRate)+'</b></div></div>';};
+ const strategyCards=[...filtered].sort((a,b)=>Number(strategyActive(b))-Number(strategyActive(a))||a.name.localeCompare(b.name,'zh-CN')).map(s=>{
+  const rows=trades.filter(t=>strategyIdsOf(t).includes(s.id));
+  const rules=[['入场规则',s.entry_rules],['出场规则',s.exit_rules],['风险管理',s.risk_rules]].filter(([,v])=>v);
+  return '<article class="card library-item strategy-card"><div class="section-head"><h3>'+html(s.name)+'</h3>'+status(s)+'</div><div class="library-chips">'+(s.symbol_codes?.length?s.symbol_codes.map(code=>'<span>'+html(code)+'</span>').join(''):'<span>不限品种</span>')+'<span>'+html(strategyDirection[s.direction]??'未指定方向')+'</span></div>'+
+  (s.description?'<p class="library-description">'+html(s.description)+'</p>':'')+stats(rows)+(rules.length?'<details><summary>查看策略规则</summary>'+rules.map(([label,value])=>'<h4>'+label+'</h4><p class="library-description">'+html(value)+'</p>').join('')+'</details>':'')+'<button class="row-action" data-strategy="'+html(s.id)+'">编辑策略</button></article>';
+ }).join('');
+ const categoryMap=new Map();
+ if(!isStrategies)for(const tag of filtered){const key=tag.category||'未分类';if(!categoryMap.has(key))categoryMap.set(key,[]);categoryMap.get(key).push(tag);}
+ const tagCards=[...categoryMap.entries()].map(([category,items])=>'<section class="card tag-category"><div class="section-head"><h3>'+html(category)+'</h3><span class="muted">'+items.length+' 个</span></div><ul class="catalog">'+[...items].sort((a,b)=>Number(b.is_active)-Number(a.is_active)).map(tag=>{
+  const rows=trades.filter(t=>(t.mistake_tag_ids??[]).includes(tag.id));
+  const m=tradeStatistics(rows);const frequency=trades.length?rateText(rows.length/trades.length):'—';
+  return '<li class="tag-library-row"><div><strong>'+html(tag.name)+'</strong> '+status(tag)+'<p class="muted">关联 '+rows.length+' 笔 · 频率 '+frequency+' · 净盈亏 <span class="'+pnlTone(m.net)+'">'+money(m.net)+'</span></p></div><button data-tag="'+html(tag.id)+'">编辑</button></li>';
+ }).join('')+'</ul></section>').join('');
+ return controls+'<p class="muted chart-note">关联统计：全部周期的未删除交易；多策略／多标签可能重叠，不可相加。</p>'+(filtered.length?'<div class="library-grid">'+(isStrategies?strategyCards:tagCards)+'</div>':'<section class="card empty">没有符合条件的'+(isStrategies?'策略':'错误标签')+'</section>');
 }
 
 function strategyEditor(strategy) {
@@ -735,14 +760,14 @@ function strategyEditor(strategy) {
   const ruleInput = (key, label) => `<label>${label}<textarea name="${key}" maxlength="5000" rows="4">${html(strategy?.[key])}</textarea></label>`;
   openEditor(strategy ? '编辑策略' : '新增策略', `
     <label>策略名称<input name="name" value="${html(strategy?.name)}" maxlength="50" required></label>
-    <label>策略说明<textarea name="description" maxlength="1000" rows="4">${html(strategy?.description)}</textarea></label>
+    <label>策略说明（选填）<textarea name="description" maxlength="1000" rows="3">${html(strategy?.description)}</textarea></label>
     <fieldset><legend>适用品种（选填，可多选）</legend>
       ${symbols.map(code => `<label class="check"><input type="checkbox" name="symbol_codes" value="${code}" ${checkedSymbols.has(code) ? 'checked' : ''}>${code}</label>`).join('')}</fieldset>
-    <label>交易方向<select name="direction"><option value="">未指定</option>
+    <label>交易方向（选填）<select name="direction"><option value="">未指定</option>
       ${Object.entries(strategyDirection).map(([key, label]) => `<option value="${key}" ${strategy?.direction === key ? 'selected' : ''}>${label}</option>`).join('')}</select></label>
-    ${ruleInput('entry_rules', '入场规则（选填）')}
+    <details ${strategy?.entry_rules||strategy?.exit_rules||strategy?.risk_rules?'open':''}><summary>策略规则（选填）</summary>${ruleInput('entry_rules', '入场规则（选填）')}
     ${ruleInput('exit_rules', '出场规则（选填）')}
-    ${ruleInput('risk_rules', '风险管理规则（选填）')}
+    ${ruleInput('risk_rules', '风险管理规则（选填）')}</details>
     <label class="check"><input name="active" type="checkbox" ${!strategy || strategyActive(strategy) ? 'checked' : ''}>启用策略</label>
     <p class="muted">停用后不可新增关联，已有交易及历史统计仍保留。</p>`,
     '保存策略', async data => {
@@ -763,7 +788,7 @@ function tagEditor(tag) {
   openEditor(tag ? '编辑错误标签' : '新增错误标签', `
     <label>标签名称<input name="name" value="${html(tag?.name)}" maxlength="50" required></label>
     <label>分类<input name="category" value="${html(tag?.category ?? '自定义')}" maxlength="30" required></label>
-    <label class="check"><input name="active" type="checkbox" ${tag?.is_active === false ? '' : 'checked'}>启用标签</label>`,
+    <label class="check"><input name="active" type="checkbox" ${tag?.is_active === false ? '' : 'checked'}>启用标签</label><p class="muted">改名保留原 ID 和历史关联；停用后不可新增关联，已有历史统计仍保留。不支持永久删除。</p>`,
     '保存标签', async data => {
       const name = data.get('name').trim();
       const category = data.get('category').trim();
@@ -901,24 +926,22 @@ function bindTradeImages(details, trade, active, userId) {
   };
 }
 
-function renderFunds(cycle, account, flows, equity) {
-  const net = flows.reduce((total, flow) => total + Math.round(cashDelta(flow) * 100), 0) / 100;
-  const active = cycle?.status === 'active';
-  return `<div class="metrics">
-    <section class="card metric"><span>账户默认初始资金</span><strong>${money(account.initial_capital)}</strong></section>
-    <section class="card metric"><span>本期净资金流水</span><strong>${cycle ? money(net) : '—'}</strong></section>
-    <section class="card metric"><span>本期权益</span><strong>${cycle ? money(cycle.ending_capital ?? equity) : '—'}</strong></section></div>
-    <section class="card"><div class="section-head"><h2>资金流水 · USD</h2>
-      <div class="cycle-actions"><button id="account-capital">设置初始资金</button>
-      ${active ? '<button class="primary" id="new-cash">新增流水</button>' : ''}</div></div>
-      ${!flows.length ? '<div class="empty">这个周期还没有资金流水</div>' : `<div class="table-wrap">
-        <table><thead><tr><th>时间 · UTC+2</th><th>类型</th><th>变动</th><th>备注</th>${active ? '<th>操作</th>' : ''}
-        </tr></thead><tbody>${flows.slice().reverse().map(flow => `<tr>
-          <td>${dateText(flow.occurred_at)}</td><td>${html(cashTypes[flow.type])}</td>
-          <td class="${cashDelta(flow) < 0 ? 'negative' : 'positive'}">${money(cashDelta(flow))}</td>
-          <td class="flow-note">${html(flow.note || '—')}</td>
-          ${active ? `<td><button class="row-action" data-cash="${html(flow.id)}">编辑</button></td>` : ''}</tr>`).join('')}
-        </tbody></table></div>`}</section>`;
+function renderFunds(cycle,account,flows,points,cycles,live){
+ const sum=type=>flows.filter(f=>f.type===type).reduce((total,f)=>total+Math.round(Number(f.amount)*100),0)/100;
+ const deposit=sum('deposit'),withdrawal=sum('withdrawal'),adjustment=sum('adjustment');
+ const net=flows.reduce((total,flow)=>total+Math.round(cashDelta(flow)*100),0)/100;
+ const active=cycle?.status==='active',anyActive=cycles.some(c=>c.status==='active');
+ const equity=cycle?.ending_capital??points.at(-1).equity;
+ const metric=tradeStatistics(live),rows=cycle?dashboardDays(cycle.initial_capital,live,flows):[];
+ const latest=[...flows].filter(f=>!state.cashFilter||f.type===state.cashFilter).sort((a,b)=>Date.parse(b.occurred_at)-Date.parse(a.occurred_at));
+ const capital='<section class="card capital-hero funds-hero"><div class="section-head"><h2>周期资金 · USD</h2><span class="muted">'+(cycle?(active?'进行中':'已封存 · 只读'):'未创建周期')+'</span></div><span class="muted">当前权益</span><strong class="capital-total">'+(cycle?money(equity):'—')+'</strong><div class="capital-meta"><div><span>周期初始资金</span><strong>'+(cycle?money(cycle.initial_capital):'—')+'</strong></div><div><span>累计交易净盈亏</span><strong class="'+pnlTone(metric.net)+'">'+(cycle?money(metric.net):'—')+'</strong></div></div></section>';
+ const cards=metricCards([['累计入金',cycle?money(deposit):'—','positive','↙'],['累计出金',cycle?money(withdrawal):'—','','↗'],['累计调整',cycle?money(adjustment):'—',pnlTone(adjustment),'±'],['净资金流水',cycle?money(net):'—',pnlTone(net),'∑']],'funds-metrics');
+ const chart='<section class="card funds-chart"><div class="section-head"><h2>资金变化曲线</h2><span class="muted">USD</span></div><p class="muted chart-note">周期初始资金 + 交易净盈亏 + 净资金流水；包含真实入金、出金和调整，不跨周期拼接。</p>'+trendSvg(rows,'equity',{label:'周期资金变化曲线'})+'</section>';
+ const table=latest.length?'<div class="table-wrap funds-table"><table><thead><tr><th>时间 · UTC+2</th><th>类型</th><th>变动</th><th>备注</th>'+(active?'<th>操作</th>':'')+'</tr></thead><tbody>'+latest.map(f=>'<tr><td class="cash-time">'+dateText(f.occurred_at)+'</td><td class="cash-type"><span class="library-status">'+html(cashTypes[f.type])+'</span></td><td class="cash-value '+pnlTone(cashDelta(f))+'">'+money(cashDelta(f))+'</td><td class="flow-note">'+html(f.note||'—')+'</td>'+(active?'<td class="cash-action"><button class="row-action" data-cash="'+html(f.id)+'">编辑</button></td>':'')+'</tr>').join('')+'</tbody></table></div>':'<div class="empty">没有符合条件的资金流水</div>';
+ const ledger='<section class="card"><div class="section-head"><h2>资金流水</h2>'+(active?'<button class="primary" id="new-cash">＋ 新增流水</button>':'')+'</div><div class="fund-ledger-filter"><label>流水类型<select id="cash-filter"><option value="">全部类型</option>'+Object.entries(cashTypes).map(([id,label])=>'<option value="'+id+'" '+(state.cashFilter===id?'selected':'')+'>'+label+'</option>').join('')+'</select></label><span class="muted">'+latest.length+' 笔</span></div>'+table+'</section>';
+ const history='<section class="card"><div class="section-head"><h2>交易周期</h2>'+(!anyActive?'<button class="primary" id="fund-new-cycle">新建周期</button>':active?'<button id="fund-archive">封存当前周期</button>':'')+'</div><p class="muted chart-note">不限笔数，仅手动封存。封存后只读；下一周期可承接非负期末资金或手动设置初始资金。</p>'+(!cycles.length?'<div class="empty">暂无周期</div>':'<div class="cycle-history">'+cycles.map(c=>'<button class="cycle-history-row" data-history-cycle="'+html(c.id)+'" aria-pressed="'+(c.id===cycle?.id)+'"><span><strong>'+html(title(c))+'</strong><small>'+html(c.started_at?dateText(c.started_at).slice(0,10):'')+(c.archived_at?' ~ '+html(dateText(c.archived_at).slice(0,10)):'')+'</small><small>期初 '+money(c.initial_capital)+(c.ending_capital!=null?' · 期末 '+money(c.ending_capital):'')+'</small></span><span class="library-status '+(c.status==='active'?'active-status':'inactive-status')+'">'+(c.status==='active'?'进行中':'已封存')+'</span><span aria-hidden="true">›</span></button>').join('')+'</div>')+'</section>';
+ const defaults='<section class="card fund-default"><div class="section-head"><div><h2>账户默认初始资金</h2><strong>'+money(account.initial_capital)+'</strong></div><button id="account-capital">设置初始资金</button></div><p class="muted chart-note">仅作为新周期手动初始资金默认值，不修改已存在周期的本金。</p></section>';
+ return capital+cards+'<div class="funds-layout"><div>'+chart+ledger+'</div><aside>'+history+defaults+'</aside></div>';
 }
 
 function accountCapitalEditor(account) {
@@ -1027,7 +1050,7 @@ function openEditor(heading, body, actionLabel, action, secondary, secondaryLabe
 
 function cycleEditor(previous, account) {
   const carry = previous?.status === 'archived' && previous.ending_capital != null && Number(previous.ending_capital) >= 0;
-  openEditor('新建周期', `<label>周期名称<input name="name" maxlength="80" placeholder="选填"></label>
+  openEditor('新建周期', `<p class="muted">新周期不限交易笔数，仅手动封存。${previous?.status==='archived'&&Number(previous.ending_capital)<0?'上期为负数，必须手动设置非负初始资金。':''}</p><label>周期名称<input name="name" maxlength="80" placeholder="选填"></label>
     <label>初始资金来源<select name="mode"><option value="reset">手动设置</option>
       ${carry ? `<option value="carry">承接上期 ${money(previous.ending_capital)}</option>` : ''}</select></label>
     <label id="capital-label">初始资金（USD）<input name="capital" type="number" min="0" step="0.01" value="${html(account.initial_capital)}" required></label>`,
@@ -1224,7 +1247,7 @@ client.auth.onAuthStateChange((event, session) => {
     state.cycle = null;
     state.page = 'overview';
     state.dashboardRange='all';state.dashboardDay=null;pageScroll.clear();syncedAt=null;state.tradeSelected=null;state.tradePage=1;state.tradeSymbol=state.tradeDirection=state.tradeResult=state.tradeSearch=state.tradeFrom=state.tradeTo='';
-    state.month = state.day = null;state.calendarMode='month';
+    state.month = state.day = null;state.calendarMode='month';state.libraryMode='strategies';state.libraryStatus='all';state.librarySearch='';state.cashFilter='';
     state.analyticsSymbol = state.analyticsStrategy = '';
     state.allAnalytics = false;state.analysisScope='cycle';state.analysisFrom=state.analysisTo=state.analysisDirection=state.analysisGroup='';state.analysisStrategies=[];state.analysisEquityCycle=null;
     if (dialog.open) dialog.close();

@@ -18,6 +18,8 @@ const stratA = '00000000-0000-4000-8000-000000000001';
 const stratB = '00000000-0000-4000-8000-000000000002';
 const strategies = [{id:stratA,name:'测试策略甲',is_active:true},{id:stratB,name:'测试策略乙',is_active:true}];
 const cloud = new Map();
+const tags=[{id:'tag-a',name:'冲动交易',category:'执行纪律',is_active:true,version:1},{id:'tag-b',name:'旧标签',category:'执行纪律',is_active:false,version:1}];
+const cashRows=[];
 let insertRequests = 0;
 const reportObjects = new Map();
 const reportWrites = [];
@@ -49,6 +51,8 @@ try {
     if (url.pathname.endsWith('/accounts')) return send([account]);
     if (url.pathname.endsWith('/trading_cycles')) return send([cycle]);
     if (url.pathname.endsWith('/strategies')) return send(strategies);
+    if (url.pathname.endsWith('/mistake_tags')) return send(tags);
+    if (url.pathname.endsWith('/cash_transactions')) return send(cashRows);
     if (url.pathname.includes('/storage/v1/object/') && url.pathname.includes('/trade-reports/')) {
       const key = url.pathname.split('/trade-reports/')[1];
       if (request.method() === 'POST' || request.method() === 'PUT') {
@@ -337,6 +341,32 @@ try {
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'calendar overflow at '+width);
     if(width===820)await page.screenshot({path:'ui-screenshots/tablet-calendar.png',fullPage:true});
     if(width===1280)await page.screenshot({path:'ui-screenshots/desktop-calendar.png',fullPage:true});
+  }
+  await page.setViewportSize({width:390,height:844});
+  await page.getByRole('button',{name:'更多',exact:true}).click();
+  await page.getByRole('button',{name:'策略与标签',exact:true}).click();
+  assert.equal(await page.locator('.strategy-card').count(),2);
+  await page.locator('#library-search').fill('测试策略甲');
+  await page.locator('#library-search').press('Tab');
+  assert.equal(await page.locator('.strategy-card').count(),1);
+  await page.locator('#library-search').fill('');
+  await page.locator('#library-search').press('Tab');
+  await page.screenshot({path:'ui-screenshots/mobile-strategies.png',fullPage:true});
+  await page.locator('[data-library-mode="tags"]').click();
+  assert.equal(await page.locator('.tag-library-row').count(),2);
+  await page.locator('#library-status').selectOption('inactive');
+  assert.equal(await page.locator('.tag-library-row').count(),1);
+  await page.locator('#library-status').selectOption('all');
+  await page.screenshot({path:'ui-screenshots/mobile-tags.png',fullPage:true});
+  await page.getByRole('button',{name:'更多',exact:true}).click();
+  await page.getByRole('button',{name:'资金管理',exact:true}).click();
+  assert.equal(await page.locator('.funds-hero .capital-total').textContent(),'$130.00');
+  assert.equal(await page.locator('.cycle-history-row').count(),1);
+  await page.screenshot({path:'ui-screenshots/mobile-funds.png',fullPage:true});
+  for(const width of [320,820,1280]){
+    await page.setViewportSize({width,height:844});
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'funds overflow at '+width);
+    if(width===1280)await page.screenshot({path:'ui-screenshots/desktop-funds.png',fullPage:true});
   }
   await page.setViewportSize({width:390,height:844});
   await page.getByRole('button',{name:'更多',exact:true}).click();
