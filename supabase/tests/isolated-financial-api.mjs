@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import {randomUUID,randomBytes} from 'node:crypto';
 import {financialColumns} from '../../web/src/financial-wire.js';
+import {parseAtomicWorkspace,atomicCapture,readWorkspaceFromSources} from '../../web/src/atomic-workspace.js';
 import {assertFinancialWorkspace,FinancialDataError,usdCents,curves} from '../../web/src/metrics.js';
 import {tradeStatistics} from '../../web/src/analytics.js';
 import {dashboardDays} from '../../web/src/dashboard.js';
@@ -93,6 +94,10 @@ export async function verifyFinancialApi({admin,make,key,ok,login,fixtures,clien
  const snap=async (c,include=true)=>ok(await c.rpc('my_tradego_workspace_snapshot',{p_include_details:include}),'atomic workspace');
  const first=await snap(a);assert.match(first.fingerprint,/^[0-9a-f]{64}$/);
  assert.deepEqual(await snap(b),first);
+ const accepted=await readWorkspaceFromSources({includeDetails:true,requireAtomic:true,rpc:flag=>a.rpc('my_tradego_workspace_snapshot',{p_include_details:flag}),legacy:async()=>assert.fail('legacy used in actual atomic endpoint')});
+ assert.equal(atomicCapture(accepted).fingerprint,first.fingerprint);
+ assert.equal(Object.hasOwn(accepted,'details'),false);
+ assert.deepEqual(accepted,parseAtomicWorkspace(first,true));
  assertFinancialWorkspace(first.snapshot);
  assert.equal(first.snapshot.account.id,account.id);
  assert.equal(first.snapshot.cycles.find(c=>c.id===cycleId).ending_capital,'160.00');

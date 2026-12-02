@@ -4,6 +4,7 @@ import {readImages,imageStage} from './images.js';
 import {assertReportSnapshot,reportDetailsSignature} from './snapshot.js';
 import { serverInput } from './metrics.js';
 import {makeReportSource,reportSourceStatus} from './report-source.js';
+import {atomicCapture,assertSameAtomicCapture} from './atomic-workspace.js';
 
 export function reportTrades(workspace, scope, cycleId, start, end) {
   return workspace.trades.filter(trade => {
@@ -19,19 +20,24 @@ export function reportTrades(workspace, scope, cycleId, start, end) {
 
 // Capture attachment metadata and stop history once; the renderer must not
 // silently fetch another version of these rows halfway through a report.
-export async function readReportDetails(trades,selectedStages){
+export async function readReportDetails(trades,selectedStages,workspace){
+ const captured=atomicCapture(workspace);
  const details=Object.create(null);
  for(const trade of trades){
-  const [stops,images]=await Promise.all([readStopHistory(trade.id),selectedStages.length?readImages(trade.id):[]]);
+  const [stops,images]=captured? [captured.details[trade.id].stops,captured.details[trade.id].images] : await Promise.all([readStopHistory(trade.id),selectedStages.length?readImages(trade.id):[]]);
   details[trade.id]={stops,images:images.filter(image=>selectedStages.includes(imageStage(image)))};
  }
  reportDetailsSignature(details);
  return details;
 }
 export async function verifyReportSnapshot(workspace,trades,selectedStages,details){
- const currentDetails=await readReportDetails(trades,selectedStages);
- const currentWorkspace=await readWorkspace();
- assertReportSnapshot(workspace,currentWorkspace,details,currentDetails);
+ const currentWorkspace=await readWorkspace({includeDetails:true,requireAtomic:Boolean(atomicCapture(workspace))});
+ if(assertSameAtomicCapture(workspace,currentWorkspace))return;
+ const currentDetails=await readReportDetails(trades,selectedStages,currentWorkspace);
+ // Read legacy details before the final workspace comparison, as before.
+ const finalWorkspace=await readWorkspace({includeDetails:true});
+ assertSameAtomicCapture(workspace,finalWorkspace);
+ assertReportSnapshot(workspace,finalWorkspace,details,currentDetails);
 }
 // Read-only check: the PDF may be historical, never claim freshness on error.
 export async function checkCycleReportSource(file,cycleId){
@@ -42,9 +48,9 @@ export async function checkCycleReportSource(file,cycleId){
   if(stored.scope.kind!=='cycle'||stored.scope.cycleId!==cycleId)return 'stale';
   const revision=await cycleReportRevision(cycleId);
   if(stored.scope.revision!==revision)return 'stale';
-  const workspace=await readWorkspace();
+  const workspace=await readWorkspace({includeDetails:true});
   const trades=reportTrades(workspace,'cycle',cycleId);
-  const details=await readReportDetails(trades,stored.scope.stages);
+  const details=await readReportDetails(trades,stored.scope.stages,workspace);
   await verifyReportSnapshot(workspace,trades,stored.scope.stages,details);
   await assertReportRevision(cycleId,revision);
   return reportSourceStatus(stored,await makeReportSource(workspace,details,{kind:'cycle',cycleId,revision,stages:stored.scope.stages}));

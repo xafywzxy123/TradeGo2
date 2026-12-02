@@ -3,6 +3,7 @@ import { chromium } from 'playwright';
 import { readFile, readdir, rename, mkdir, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { PDFDocument } from 'pdf-lib';
+import {createHash} from 'node:crypto';
 
 const user = { id:'test-user', email:'offline@example.invalid', aud:'authenticated', app_metadata:{}, user_metadata:{} };
 const account = { id:'test-account', name:'主账户', initial_capital:100, version:1 };
@@ -28,6 +29,8 @@ const imageFixtures=[];
 let imageFixtureBytes=null;
 let reportRevision='report.pdf';
 let onReportStopRead=null;
+let atomicEnabled=false,atomicReads=0,atomicDetailReads=0,legacyDetailReads=0;
+let afterAtomicDetailRead=null;
 let cleanupEnabled=false, cleanupJobs=[];
 let cleanupLockRequests=0;
 let archiveRequests=0;
@@ -65,6 +68,27 @@ try {
       }
       return send(user);
     }
+    if(url.pathname.endsWith('/rpc/my_tradego_workspace_snapshot')){
+      if(!atomicEnabled)return route.fulfill({status:404,json:{code:'PGRST202',message:'Could not find the function public.my_tradego_workspace_snapshot(p_include_details) in the schema cache'}});
+      const include=request.postDataJSON().p_include_details;atomicReads++;
+      const text=v=>v==null?null:String(v);
+      const trades=[...cloud.values()].map(({trade_strategies,trade_mistake_tags,...row})=>({
+        ...row,account_id:account.id,cycle_id:row.cycle_id??cycle.id,
+        strategy_ids:(trade_strategies??[]).map(x=>x.strategy_id),
+        mistake_tag_ids:(trade_mistake_tags??[]).map(x=>x.tag_id),
+        ...Object.fromEntries(['final_net_pnl','initial_risk_amount','r_multiple','open_price','close_price','quantity','initial_stop_price','final_stop_price','initial_risk_pct','planned_rr'].map(k=>[k,text(row[k])]))
+      }));
+      const snapshot={account:{...account,initial_capital:String(account.initial_capital)},
+        cycles:[{...cycle,initial_capital:String(cycle.initial_capital),ending_capital:text(cycle.ending_capital)}],trades,
+        cash:cashRows.filter(c=>!c.deleted_at).map(c=>({...c,account_id:account.id,cycle_id:c.cycle_id??cycle.id,deleted_at:null,amount:String(c.amount)})),strategies,tags,
+        details:include?Object.fromEntries(trades.filter(t=>!t.deleted_at).map(t=>[t.id,{
+          stops:[...stops.values()].filter(s=>s.trade_id===t.id).map(s=>({...s,stop_price:String(s.stop_price)})),
+          images:imageFixtures.filter(i=>i.trade_id===t.id)
+        }])):null};
+      const result=JSON.parse(JSON.stringify({snapshot,fingerprint:createHash('sha256').update(JSON.stringify(snapshot)).digest('hex')}));
+      if(include){atomicDetailReads++;if(afterAtomicDetailRead){const run=afterAtomicDetailRead;afterAtomicDetailRead=null;run();}}
+      return send(result);
+    }
     if(url.pathname.endsWith('/rpc/current_tradego_session_allowed'))return send(true);
     if(url.pathname.endsWith('/rpc/list_my_login_sessions'))return send([{device_label:'Android browser',created_at:'2026-12-01T01:00:00Z',last_refreshed_at:'2026-12-01T02:00:00Z',is_current:true,session_id:'00000000-0000-4000-8000-000000000010'},{device_label:'Tablet browser',created_at:'2026-12-01T01:00:00Z',last_refreshed_at:'2026-12-01T02:00:00Z',is_current:false,session_id:'00000000-0000-4000-8000-000000000011'}]);
     if(url.pathname.endsWith('/rpc/revoke_my_other_tradego_session')){
@@ -79,6 +103,7 @@ try {
       return send({optional_security_email:optionalMail});
     }
     if(url.pathname.endsWith('/trade_images')){
+      legacyDetailReads++;
       const tradeId=url.searchParams.get('trade_id')?.slice(3);
       return send(imageFixtures.filter(row=>row.trade_id===tradeId));
     }
@@ -142,6 +167,7 @@ try {
       const tradeId=url.searchParams.get('trade_id')?.slice(3);
       const key=url.searchParams.get('id')?.slice(3);
       if(request.method()==='GET'){
+        legacyDetailReads++;
         if(onReportStopRead){const run=onReportStopRead;onReportStopRead=null;run();}
         return send([...stops.values()].filter(row=>!tradeId||row.trade_id===tradeId));
       }
@@ -710,13 +736,22 @@ try {
   }),'base64');
   const longImageName='截图边界测试'+('中文图片名称ABC123-'.repeat(14)).slice(0,170)+'END-IMAGE.png';
   for(const [i,stage] of ['entry','exit'].entries())imageFixtures.push({id:'fixture-image-'+i,trade_id:modern.id,storage_path:user.id+'/'+modern.id+'/'+stage+'/fixture-'+i+'.png',file_name:longImageName,size_bytes:imageFixtureBytes.length,created_at:'2026-12-01T12:00:00Z'});
+  atomicEnabled=true;
   const reportBeforeLong=await reportForm.elementHandle();
   await page.getByRole('button',{name:'刷新',exact:true}).click();
   await page.waitForFunction(el=>!el.isConnected,reportBeforeLong);
   await reportForm.waitFor({state:'visible'});
   await scope.selectOption('all');
   for(const box of await reportForm.locator('[name=stages]').all())await box.check();
+  const detailReadsBefore=legacyDetailReads,atomicBefore=atomicDetailReads;
+  const originalPnl=modern.final_net_pnl;
+  afterAtomicDetailRead=()=>{modern.final_net_pnl=Number(originalPnl)+1;};
+  await reportForm.getByRole('button',{name:'生成并下载'}).click();
+  await reportForm.getByText('生成期间云端数据已变化，请重新生成 PDF。',{exact:true}).waitFor();
+  modern.final_net_pnl=originalPnl;
   const longReport=await download();
+  assert.ok(atomicReads>0&&atomicDetailReads>=atomicBefore+4,'atomic read and report fingerprint checks used');
+  assert.equal(legacyDetailReads,detailReadsBefore,'atomic PDF must not query live attachment rows');
   await writeFile('ui-screenshots/sample-long-report.pdf',longReport.bytes);
   execFileSync('pdftoppm',['-r','96','-png',longReport.path,'ui-screenshots/sample-long-report'],{stdio:'inherit'});
   const longText=pdfText(longReport.path);

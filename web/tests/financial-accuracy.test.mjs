@@ -221,3 +221,42 @@ test('legacy/malformed report metadata is unknown, never verified',async()=>{
  assert.equal(reportSourceStatus(null,null),'unknown');
  await assert.rejects(()=>makeReportSource(snapshotFixture(),{}, {kind:'all',stages:['invalid']}));
 });
+
+import {parseAtomicWorkspace,atomicCapture,isMissingAtomicEndpoint,readWorkspaceFromSources,assertSameAtomicCapture} from '../src/atomic-workspace.js';
+const atomicFixture=()=>{
+ const ws=snapshotFixture();
+ ws.cycles=[{id:'c',account_id:'a',initial_capital:'100.00',ending_capital:null,version:1}];
+ ws.trades=ws.trades.map(t=>({initial_risk_amount:null,r_multiple:null,open_price:null,close_price:null,quantity:null,initial_stop_price:null,final_stop_price:null,initial_risk_pct:null,planned_rr:null,mistake_tag_ids:[],strategy_ids:[],...t,account_id:'a',cycle_id:'c',deleted_at:null}));
+ return {fingerprint:'a'.repeat(64),snapshot:{...ws,details:{x:{stops:[],images:[]},y:{stops:[],images:[]}}}};
+};
+test('atomic workspace reads once, validates precise fields and excludes details from cache',async()=>{
+ const response=atomicFixture();let calls=0;
+ const ws=await readWorkspaceFromSources({includeDetails:true,rpc:async flag=>{assert.equal(flag,true);calls++;return {data:response,error:null};},legacy:async()=>assert.fail('legacy used')});
+ assert.equal(calls,1);assert.equal(ws.trades[0].final_net_pnl,'1.00');
+ assert.equal(Object.hasOwn(ws,'details'),false);assert.equal(atomicCapture(ws).fingerprint,response.fingerprint);
+ assert.deepEqual(atomicCapture(ws).details,response.snapshot.details);
+ const invalid=structuredClone(response);invalid.snapshot.trades[0].final_net_pnl=1;
+ assert.throws(()=>parseAtomicWorkspace(invalid,true),SnapshotChangedError);
+ const missing=structuredClone(response);delete missing.snapshot.details.y;
+ assert.throws(()=>parseAtomicWorkspace(missing,true),SnapshotChangedError);
+ const foreign=structuredClone(response);foreign.snapshot.trades[0].account_id='other';
+ assert.throws(()=>parseAtomicWorkspace(foreign,true),SnapshotChangedError);
+});
+test('only exact missing endpoint permits legacy; authorization and required atomic mode fail closed',async()=>{
+ const missing={status:404,error:{code:'PGRST202',message:'Could not find the function public.my_tradego_workspace_snapshot(p_include_details) in the schema cache'}};
+ const old=atomicFixture().snapshot;delete old.details;let reads=0;
+ assert.equal(isMissingAtomicEndpoint(missing),true);
+ const ws=await readWorkspaceFromSources({rpc:async()=>missing,legacy:async()=>{reads++;return old;}});
+ assert.equal(reads,2);assert.equal(atomicCapture(ws),null);
+ await assert.rejects(()=>readWorkspaceFromSources({requireAtomic:true,rpc:async()=>missing,legacy:async()=>assert.fail('downgraded')}),SnapshotChangedError);
+ await assert.rejects(()=>readWorkspaceFromSources({rpc:async()=>({status:403,error:{code:'42501'}}),legacy:async()=>assert.fail('authorization downgrade')}),SnapshotChangedError);
+ await assert.rejects(()=>readWorkspaceFromSources({rpc:async()=>({status:404,error:{code:'PGRST202',message:'other function'}}),legacy:async()=>assert.fail('wrong RPC fallback')}));
+});
+test('report cannot switch read modes or accept changed server fingerprint',()=>{
+ const a=parseAtomicWorkspace(atomicFixture(),true),b=parseAtomicWorkspace(atomicFixture(),true);
+ assert.equal(assertSameAtomicCapture(a,b),true);
+ const changed=atomicFixture();changed.fingerprint='b'.repeat(64);
+ assert.throws(()=>assertSameAtomicCapture(a,parseAtomicWorkspace(changed,true)),SnapshotChangedError);
+ assert.throws(()=>assertSameAtomicCapture(a,snapshotFixture()),SnapshotChangedError);
+ assert.throws(()=>assertSameAtomicCapture(snapshotFixture(),b),SnapshotChangedError);
+});

@@ -860,7 +860,7 @@ function bindReports(cycle) {
       // Bind the deletion epoch before reading the fresh cloud dataset, never an
       // old offline workspace snapshot. The RPC is intentionally mandatory.
       const revision=scope==='cycle'?await cycleReportRevision(cycle.id):null;
-      const workspace=await readWorkspace();
+      const workspace=await readWorkspace({includeDetails:true});
       if(!stillHere())return;
       const freshCycle=scope==='cycle'?workspace.cycles.find(c=>c.id===cycle.id):null;
       if(scope==='cycle'&&!freshCycle)throw Error('周期已变化，请刷新。');
@@ -868,7 +868,7 @@ function bindReports(cycle) {
       if (!trades.length) throw new Error('该范围没有可导出的交易。');
       const rows = exportRows(trades, workspace);
       const selectedStages=values.getAll('stages');
-      const details=await readReportDetails(trades,selectedStages);
+      const details=await readReportDetails(trades,selectedStages,workspace);
       if(!stillHere())return;
       await verifyReportSnapshot(workspace,trades,selectedStages,details);
       if(!stillHere())return;
@@ -876,7 +876,7 @@ function bindReports(cycle) {
       if(!stillHere())return;
       const filename = 'TradeGo-' + (scope === 'cycle' ? 'cycle-' + cycle.cycle_number : scope === 'date' ? start + '_' + end : 'all');
       notice(form, '正在生成 PDF…');
-      const label = scope === 'cycle' ? title(cycle) : scope === 'date' ? start + ' 至 ' + end : '全部周期';
+      const label = scope === 'cycle' ? title(freshCycle) : scope === 'date' ? start + ' 至 ' + end : '全部周期';
       let makePdf;
       try { ({makePdf} = await import('./pdf-report.js')); }
       catch {

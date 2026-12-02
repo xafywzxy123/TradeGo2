@@ -1,9 +1,10 @@
 import { createClient } from '@supabase/supabase-js';
 import { projectKey, projectUrl } from './config.js';
 import { normalizeQueuedTrade } from './offline.js';
-import { assertFinancialWorkspace,usdCents } from './metrics.js';
+import { usdCents } from './metrics.js';
 import {financialColumns} from './financial-wire.js';
-import {readStableWorkspace,strategySaveArgs} from './snapshot.js';
+import {strategySaveArgs} from './snapshot.js';
+import {readWorkspaceFromSources} from './atomic-workspace.js';
 
 // Capture callback intent before the SDK consumes and clears URL fragments.
 const callbackUrl = new URL(location.href);
@@ -51,10 +52,8 @@ async function readWorkspaceOnce() {
   })), cash, strategies, tags };
   return workspace;
 }
-export async function readWorkspace(){
-  const workspace=await readStableWorkspace(readWorkspaceOnce);
-  assertFinancialWorkspace(workspace);
-  return workspace;
+export function readWorkspace({includeDetails=false,requireAtomic=false}={}){
+  return readWorkspaceFromSources({includeDetails,requireAtomic,legacy:readWorkspaceOnce,rpc:flag=>client.rpc('my_tradego_workspace_snapshot',{p_include_details:flag})});
 }
 
 async function writeVersioned(table, payload, original, label) {

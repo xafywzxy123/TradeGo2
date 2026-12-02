@@ -2,7 +2,7 @@ name: TradeGo 2.0 isolated account security candidate
 on:
   push:
     branches: [feature/ui-44.9.1]
-    paths: ['supabase/**', 'web/src/metrics.js', 'web/src/analytics.js', 'web/src/dashboard.js', 'web/src/data.js', 'web/src/financial-wire.js', '.github/workflows/tradego2-account-security.yml']
+    paths: ['supabase/**', 'web/src/metrics.js', 'web/src/analytics.js', 'web/src/dashboard.js', 'web/src/data.js', 'web/src/financial-wire.js', 'web/src/atomic-workspace.js', 'web/src/snapshot.js', '.github/workflows/tradego2-account-security.yml']
   workflow_dispatch:
 permissions:
   contents: read
