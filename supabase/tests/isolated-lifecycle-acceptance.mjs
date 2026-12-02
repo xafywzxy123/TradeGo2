@@ -39,19 +39,20 @@ export async function verifyOptionalMail({a,admin,other,anon,fixture,make,key,lo
  assert.equal(process.env.TRADEGO_ISOLATED_REPLAY,'1');
  assert((await a.rpc('claim_tradego_security_mail')).error,'authenticated worker access');
  assert((await anon.rpc('claim_tradego_security_mail')).error,'anon worker access');
- const event=ok(await admin.rpc('claim_tradego_security_mail'),'claim enabled notice');
- assert(event,'no queued event');
- assert((await other.rpc('tradego_security_mail_recipient',{p_event:event})).error,'recipient exposed');
- const recipient=ok(await admin.rpc('tradego_security_mail_recipient',{p_event:event}),'pre-send current preference');
- assert.equal(recipient,fixture.email);assert(recipient.endsWith('@example.invalid'));
- const subject='TradeGo isolated session security notice '+event;
- const mail=await fetch('http://127.0.0.1:54324/api/v1/send',{method:'POST',headers:{'content-type':'application/json'},
-   body:JSON.stringify({From:{Email:'tradego@example.invalid'},To:[{Email:recipient}],Subject:subject,Text:'A TradeGo session was revoked.'})});
- assert(mail.ok,'local Mailpit submission failed');
- assert.equal(ok(await admin.rpc('finish_tradego_security_mail',{p_event:event,p_outcome:'sent'}),'ack'),true);
- assert.equal(ok(await admin.rpc('finish_tradego_security_mail',{p_event:event,p_outcome:'sent'}),'duplicate ack'),false);
+ const {runSecurityMailPass}=await import('../workers/security-mail.mjs');
+ let subject,sentEvent;
+ const result=await runSecurityMailPass(admin,async message=>{
+   assert.equal(message.to,fixture.email);assert(message.to.endsWith('@example.invalid'));
+   assert((await other.rpc('tradego_security_mail_recipient',{p_event:message.event})).error,'recipient exposed');
+   sentEvent=message.event;subject='TradeGo isolated session security notice '+message.event;
+   const mail=await fetch('http://127.0.0.1:54324/api/v1/send',{method:'POST',headers:{'content-type':'application/json'},
+     body:JSON.stringify({From:{Email:'tradego@example.invalid'},To:[{Email:message.to}],Subject:subject,Text:message.text})});
+   assert(mail.ok,'local Mailpit submission failed');
+ },{limit:1});
+ assert.equal(result.accepted,1);assert.equal(result.uncertain,0);
+ assert.equal(ok(await admin.rpc('finish_tradego_security_mail',{p_event:sentEvent,p_outcome:'sent'}),'duplicate ack'),false);
  const messages=await (await fetch('http://127.0.0.1:54324/api/v1/messages')).json();
- assert.equal((messages.messages??[]).filter(m=>m.Subject===subject&&(m.To??[]).some(x=>x.Address===recipient)).length,1,'local notice missing/duplicated');
+ assert.equal((messages.messages??[]).filter(m=>m.Subject===subject&&(m.To??[]).some(x=>x.Address===fixture.email)).length,1,'local notice missing/duplicated');
  async function preference(value){ok(await a.from('user_settings').update({optional_security_email:value}).eq('user_id',fixture.id),'set preference');}
  async function revokeNew(){
    const c=make(key);clients.push(c);await login(c,fixture);

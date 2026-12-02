@@ -99,6 +99,8 @@ jobs:
       - name: Install locked API test dependencies
         working-directory: web
         run: npm ci --no-audit --no-fund
+      - name: Test maintenance entrypoint and mail error handling
+        run: node --test supabase/tests/maintenance-worker.test.mjs
       - name: Test actual isolated Auth, Storage and independent sessions
         env:
           TRADEGO_ISOLATED_REPLAY: '1'
