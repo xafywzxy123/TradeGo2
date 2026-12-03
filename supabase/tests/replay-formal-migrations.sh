@@ -38,6 +38,10 @@ for migration in supabase/migrations/*.sql; do
     verify_before_session_enforcement
   fi
 
+  if [[ "$name" == *_backtest_and_live_journals.sql ]]; then
+    run_test backtest-live-upgrade
+  fi
+
   echo "Replay $migration"
   if [[ "$name" == 20261201143500_tradego2_baseline.sql ]]; then
     # The captured baseline includes its own BEGIN and COMMIT.
@@ -49,6 +53,7 @@ for migration in supabase/migrations/*.sql; do
   case "$name" in
     "$phase_b") run_test session-access-phase-b-regression ;;
     "$phase_c") run_test cleanup-phase-c-regression ;;
+    *_backtest_and_live_journals.sql) run_test backtest-live-journals ;;
     "$phase_d")
       psql "${psql_args[@]}" -f supabase/ops/hold-health-check.sql
       run_test hold-monitoring-regression

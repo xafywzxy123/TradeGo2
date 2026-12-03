@@ -3,8 +3,8 @@ import { projectKey, projectUrl } from './config.js';
 import { normalizeQueuedTrade } from './offline.js';
 import { usdCents } from './metrics.js';
 import {financialColumns} from './financial-wire.js';
-import {strategySaveArgs} from './snapshot.js';
-import {readWorkspaceFromSources} from './atomic-workspace.js';
+import {SnapshotChangedError,strategySaveArgs} from './snapshot.js';
+import {parseAtomicWorkspace,readWorkspaceFromSources} from './atomic-workspace.js';
 import {readAllPages} from './pagination.js';
 
 // Capture callback intent before the SDK consumes and clears URL fragments.
@@ -47,7 +47,19 @@ async function readWorkspaceOnce() {
   })), cash, strategies, tags };
   return workspace;
 }
-export function readWorkspace({includeDetails=false,requireAtomic=false}={}){
+export async function readWorkspace({mode='backtest',includeDetails=false,requireAtomic=false}={}){
+  if (!includeDetails && !requireAtomic) {
+    const result = await client.rpc('my_tradego_journal', {p_mode:mode});
+    if (!result.error) {
+      if (result.data === null && mode === 'live') return {account:null, cycles:[], trades:[], cash:[]};
+      const workspace = parseAtomicWorkspace(result.data, false);
+      if (workspace.account.journal_mode !== mode) throw new SnapshotChangedError('交易日志归属不一致，请重新加载。');
+      return workspace;
+    }
+    const missing = result.status===404 && result.error.code==='PGRST202';
+    if (!missing) throw result.error;
+    if (mode === 'live') throw new Error('实盘入口需要同步数据库更新后启用。');
+  }
   return readWorkspaceFromSources({includeDetails,requireAtomic,legacy:readWorkspaceOnce,rpc:flag=>client.rpc('my_tradego_workspace_snapshot',{p_include_details:flag})});
 }
 
@@ -99,9 +111,9 @@ export async function writeQueuedTrade(userId, entry) {
   const normalized = normalizeQueuedTrade(entry);
   usdCents(normalized.payload.final_net_pnl);
   if(normalized.payload.initial_risk_amount!=null)usdCents(normalized.payload.initial_risk_amount);
-  const { error } = await client.rpc('save_trade_with_strategies', {
-    ...strategySaveArgs(normalized.payload,null,normalized.strategyIds,normalized.id),
-  });
+  const {error} = entry.journalMode
+    ? await client.from('trades').insert({...normalized.payload,id:normalized.id})
+    : await client.rpc('save_trade_with_strategies',strategySaveArgs(normalized.payload,null,normalized.strategyIds,normalized.id));
   if (!error) return;
   // Another tab may have inserted this UUID, or the original response may have been lost.
   const existing = await find();

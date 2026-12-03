@@ -1,13 +1,13 @@
 name: TradeGo 2.0 isolated database replay
 on:
   push:
-    branches: [dev/tradego2]
+    branches: [dev/tradego2, feature/backtest-live-journal]
     paths: ['supabase/**', '.github/workflows/tradego2-db-replay.yml']
   workflow_dispatch:
 permissions:
   contents: read
 concurrency:
-  group: tradego2-db-replay
+  group: tradego2-db-replay-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   replay:

@@ -45,6 +45,7 @@ jobs:
           done
           node tests/auth-recovery-browser.mjs
           node tests/offline-browser.mjs
+          node tests/journal-browser.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: tradego2-preview
