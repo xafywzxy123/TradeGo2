@@ -199,29 +199,6 @@ test('trade RPC compares both expected row version and original strategy links; 
  assert.throws(()=>strategySaveArgs({}, {version:7},[],'x'),SnapshotChangedError);
 });
 
-import {makeReportSource,encodeReportSource,decodeReportSource,reportSourceStatus} from '../src/report-source.js';
-test('report provenance is stable under ordering changes and detects financial/attachment/epoch changes',async()=>{
- const ws=snapshotFixture(),details={x:{stops:[{id:'h',version:1}],images:[]}};
- const scope={kind:'cycle',cycleId:'c',revision:'report.pdf',stages:['exit','entry']};
- const before=await makeReportSource(ws,details,scope);
- assert.match(before.fingerprint,/^[a-f0-9]{64}$/);
- assert.deepEqual(decodeReportSource(encodeReportSource(before)),before);
- const next=structuredClone(ws);next.trades.reverse();next.trades[1].strategy_ids.reverse();
- assert.equal(reportSourceStatus(before,await makeReportSource(next,details,{...scope,stages:['entry','exit']})),'matched');
- next.trades[1].final_net_pnl='1.01';
- assert.equal(reportSourceStatus(before,await makeReportSource(next,details,scope)),'stale');
- const changed=structuredClone(details);changed.x.stops[0].version++;
- assert.equal(reportSourceStatus(before,await makeReportSource(ws,changed,scope)),'stale');
- assert.equal(reportSourceStatus(before,await makeReportSource(ws,details,{...scope,revision:'report-00000000-0000-4000-8000-000000000123.pdf'})),'stale');
-});
-test('legacy/malformed report metadata is unknown, never verified',async()=>{
- assert.equal(decodeReportSource(undefined),null);
- assert.equal(decodeReportSource('older PDF'),null);
- assert.equal(decodeReportSource('TradeGo-report-source-v1:{"scope":{"kind":"cycle","cycleId":"c","revision":"../../x","stages":[]},"fingerprint":"'+'a'.repeat(64)+'"}'),null);
- assert.equal(reportSourceStatus(null,null),'unknown');
- await assert.rejects(()=>makeReportSource(snapshotFixture(),{}, {kind:'all',stages:['invalid']}));
-});
-
 import {parseAtomicWorkspace,atomicCapture,isMissingAtomicEndpoint,readWorkspaceFromSources,assertSameAtomicCapture} from '../src/atomic-workspace.js';
 const atomicFixture=()=>{
  const ws=snapshotFixture();
@@ -286,28 +263,6 @@ test('report suppresses uncertain drawdown and does not invent dates or multi-cy
  const all=reportAnalysis([...rows,other]);
  assert.equal(all.capital,null);assert.equal(all.drawdown,null);
  assert.throws(()=>reportAnalysis([...rows,other],{cycle:{id:'cycle',initial_capital:'100.00'}}),/其他周期/);
-});
-
-import {buildImageManifest,verifyImageSize,imageCompletion} from '../src/pdf-integrity.js';
-test('PDF attachment manifest handles 100 selected images without duplicates or silent omissions',()=>{
- const trades=[{id:'one'},{id:'two'}];
- const items=Array.from({length:100},(_,i)=>({id:'img'+i,trade_id:'one',storage_path:'one/'+i,stage:i%2?'entry':'exit'}));
- const details={one:{images:items},two:{images:[]}};
- const all=buildImageManifest(trades,details,['entry','exit'],i=>i.stage);
- assert.equal(all.total,100);assert.equal(all.byTrade.get('one').at(-1).number,100);
- const entry=buildImageManifest(trades,details,['entry'],i=>i.stage);
- assert.equal(entry.total,50);
- assert.throws(()=>buildImageManifest(trades,{...details,two:{images:[items[0]]}},['entry','exit'],i=>i.stage),/重复或归属/);
- assert.throws(()=>buildImageManifest(trades,{one:details.one},[],i=>i.stage),/缺少截图清单/);
- assert.deepEqual(imageCompletion(100,99,1),{expected:100,embedded:99,skipped:1,complete:false});
- assert.throws(()=>imageCompletion(100,99,0),/数量校验失败/);
-});
-test('PDF rejects empty or size-mismatched downloaded screenshots; legacy missing size allowed',()=>{
- const bytes=new Blob(['abc']);
- assert.doesNotThrow(()=>verifyImageSize(bytes,{size_bytes:3}));
- assert.doesNotThrow(()=>verifyImageSize(bytes,{}));
- assert.throws(()=>verifyImageSize(bytes,{size_bytes:2}),/大小/);
- assert.throws(()=>verifyImageSize(new Blob([]),{}),/为空/);
 });
 
 import {readAllPages} from '../src/pagination.js';

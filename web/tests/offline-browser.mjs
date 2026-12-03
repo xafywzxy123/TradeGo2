@@ -1,8 +1,6 @@
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
-import { readFile, readdir, rename, mkdir, writeFile } from 'node:fs/promises';
-import { execFileSync } from 'node:child_process';
-import { PDFDocument } from 'pdf-lib';
+import { mkdir } from 'node:fs/promises';
 import {createHash,randomUUID} from 'node:crypto';
 
 const user = { id:'00000000-0000-4000-8000-000000000901', email:'offline@example.invalid', aud:'authenticated', app_metadata:{}, user_metadata:{} };
@@ -23,41 +21,26 @@ const tags=[{id:'tag-a',name:'冲动交易',category:'执行纪律',is_active:tr
 const cashRows=[];
 let insertRequests = 0;
 let optionalMail=true;
-const reportObjects = new Map();
-const reportWrites = [];
 const imageFixtures=[];
-let imageFixtureBytes=null;
-let unavailableReportImage=null;
 const uploadedImageObjects=new Map();
 let failQueuedImageMetadata=false;
-let reportRevision='report.pdf';
-let onReportStopRead=null;
-let replaceReportOnStopRead=null;
-let managedReport=false,managedGeneration=null,managedReservations=new Map(),managedCommitCount=0,loseManagedAck=false;
-const managedState=()=>({epoch:reportRevision,generation:managedGeneration,filename:managedGeneration?'report-pub-'+managedGeneration+'.pdf':reportRevision});
-let atomicEnabled=false,atomicReads=0,atomicDetailReads=0,legacyDetailReads=0;
-let afterAtomicDetailRead=null;
+let atomicEnabled=false,atomicReads=0;
 let archiveRequests=0;
 const forbiddenRequests=[];
 const stops = new Map();
 
-const hiddenAssets=[];
 const browser = await chromium.launch();
 try {
   const context = await browser.newContext({viewport:{width:390,height:844}});
   const page = await context.newPage();
   page.on('requestfailed',r=>console.error('Request failed:',new URL(r.url()).pathname,r.failure()?.errorText));
-  await page.addInitScript(()=>{
-    Object.defineProperty(navigator,'canShare',{configurable:true,value:data=>data.files?.length===1});
-    Object.defineProperty(navigator,'share',{configurable:true,value:async data=>{window.__sharedPdf={name:data.files[0].name,type:data.files[0].type,size:data.files[0].size};}});
-  });
   page.on('pageerror', error => console.error('Browser error:', error.message));
   const handleCloud = async route => {
     const request = route.request();
     const url = new URL(request.url());
     const send = json => route.fulfill({json});
     // Record forbidden requests independently of route assertions; never silently mock a mutation.
-    if((url.pathname.endsWith('/trades')&&request.method()==='DELETE')||/\/rpc\/(?:\w*trade_cleanup\w*|preview_trade_image_cleanup|send_security_mail|claim_security_mail|process_security_mail)$/.test(url.pathname)||url.pathname.includes('/functions/v1/tradego-maintenance')){
+    if((url.pathname.endsWith('/trades')&&request.method()==='DELETE')||/\/rpc\/(?:\w*trade_cleanup\w*|preview_trade_image_cleanup|send_security_mail|claim_security_mail|process_security_mail)$/.test(url.pathname)||url.pathname.includes('/functions/v1/tradego-maintenance')||url.pathname.includes('/trade-reports/')||/\/rpc\/.*report/.test(url.pathname)){
       forbiddenRequests.push(request.method()+' '+url.pathname);
       return route.fulfill({status:403,json:{message:'Forbidden fixture operation'}});
     }
@@ -74,7 +57,7 @@ try {
     }
     if(url.pathname.endsWith('/rpc/my_tradego_workspace_snapshot')){
       if(!atomicEnabled)return route.fulfill({status:404,json:{code:'PGRST202',message:'Could not find the function public.my_tradego_workspace_snapshot(p_include_details) in the schema cache'}});
-      const include=request.postDataJSON().p_include_details;atomicReads++;
+      assert.equal(request.postDataJSON().p_include_details,false);atomicReads++;
       const text=v=>v==null?null:String(v);
       const trades=[...cloud.values()].map(({trade_strategies,trade_mistake_tags,...row})=>({
         ...row,account_id:account.id,cycle_id:row.cycle_id??cycle.id,
@@ -85,12 +68,8 @@ try {
       const snapshot={account:{...account,initial_capital:String(account.initial_capital)},
         cycles:[{...cycle,initial_capital:String(cycle.initial_capital),ending_capital:text(cycle.ending_capital)}],trades,
         cash:cashRows.filter(c=>!c.deleted_at).map(c=>({...c,account_id:account.id,cycle_id:c.cycle_id??cycle.id,deleted_at:null,amount:String(c.amount)})),strategies,tags,
-        details:include?Object.fromEntries(trades.filter(t=>!t.deleted_at).map(t=>[t.id,{
-          stops:[...stops.values()].filter(s=>s.trade_id===t.id).map(s=>({...s,stop_price:String(s.stop_price)})),
-          images:imageFixtures.filter(i=>i.trade_id===t.id)
-        }])):null};
+        details:null};
       const result=JSON.parse(JSON.stringify({snapshot,fingerprint:createHash('sha256').update(JSON.stringify(snapshot)).digest('hex')}));
-      if(include){atomicDetailReads++;if(afterAtomicDetailRead){const run=afterAtomicDetailRead;afterAtomicDetailRead=null;run();}}
       return send(result);
     }
     if(url.pathname.endsWith('/rpc/current_tradego_session_allowed'))return send(true);
@@ -107,7 +86,7 @@ try {
       return send({optional_security_email:optionalMail});
     }
     if(url.pathname.endsWith('/trade_images')){
-      legacyDetailReads++;
+
       const tradeId=url.searchParams.get('trade_id')?.slice(3),path=url.searchParams.get('storage_path')?.slice(3);
       if(request.method()==='POST'){
         const row=request.postDataJSON();
@@ -127,26 +106,7 @@ try {
         assert.ok(start>=0&&end>start);uploadedImageObjects.set(key,body.subarray(start,end));return send({Key:'trade-images/'+key});
       }
       if(request.method()==='GET'&&uploadedImageObjects.has(key))return route.fulfill({status:200,contentType:'image/png',body:uploadedImageObjects.get(key)});
-      if(request.method()==='GET'&&key===unavailableReportImage)return route.fulfill({status:404,json:{message:'fixture image unavailable'}});
-      if(request.method()==='GET'&&imageFixtureBytes&&imageFixtures.some(row=>row.storage_path===key)){
-        return route.fulfill({status:200,contentType:'image/png',body:imageFixtureBytes});
-      }
       return route.fulfill({status:404,json:{message:'Fixture image not found'}});
-    }
-    if(url.pathname.endsWith('/rpc/my_cycle_report_revision'))return send(reportRevision);
-    if(url.pathname.endsWith('/rpc/my_report_publication_state'))return managedReport?send(managedState()):route.fulfill({status:404,json:{code:'PGRST202',message:'Could not find public.my_report_publication_state'}});
-    if(url.pathname.endsWith('/rpc/reserve_my_report_publication')){
-      const args=request.postDataJSON();assert(managedReport);assert.equal(args.p_epoch,reportRevision);assert.equal(args.p_base,managedGeneration);
-      const id=randomUUID(),filename='report-pub-'+id+'.pdf';managedReservations.set(id,{base:managedGeneration,filename});return send({id,filename});
-    }
-    if(url.pathname.endsWith('/rpc/commit_my_report_publication')){
-      const {p_id,p_size}=request.postDataJSON(),reservation=managedReservations.get(p_id);
-      assert(reservation&&reservation.base===managedGeneration);
-      const key=user.id+'/'+cycle.id+'/'+reservation.filename;assert(reportObjects.has(key));
-      assert.equal(reportObjects.get(key).length,p_size);
-      managedGeneration=p_id;managedCommitCount++;
-      if(loseManagedAck){loseManagedAck=false;return route.abort('failed');}
-      return send(managedState());
     }
     if(url.pathname.endsWith('/rpc/archive_trading_cycle')){archiveRequests++;return route.fulfill({status:409,json:{message:'Archive is forbidden in this read-only fixture'}});}
     if (url.pathname.endsWith('/accounts')) return send([account]);
@@ -154,23 +114,6 @@ try {
     if (url.pathname.endsWith('/strategies')) return send(strategies);
     if (url.pathname.endsWith('/mistake_tags')) return send(tags);
     if (url.pathname.endsWith('/cash_transactions')) return send(cashRows);
-    if (url.pathname.includes('/storage/v1/object/') && url.pathname.includes('/trade-reports/')) {
-      const key = url.pathname.split('/trade-reports/')[1];
-      if (request.method() === 'POST' || request.method() === 'PUT') {
-        assert.equal(request.headers()['x-upsert'],reportObjects.has(key)?'true':'false','first report is create-only; existing report overwrites');
-        const body = request.postDataBuffer();
-        const start = body.indexOf('%PDF-');
-        const end = body.lastIndexOf('%%EOF');
-        assert.ok(start >= 0 && end > start,'expected a PDF upload');
-        reportObjects.set(key,body.subarray(start,end+5));
-        reportWrites.push(key);
-        return send({Key:'trade-reports/'+key});
-      }
-      if (request.method() === 'GET' && reportObjects.has(key)) {
-        return route.fulfill({status:200,contentType:'application/pdf',body:reportObjects.get(key)});
-      }
-      return route.fulfill({status:404,json:{message:'Report not found'}});
-    }
     if (url.pathname.endsWith('/rpc/save_trade_with_strategies')) {
       const {p_trade_id:id,p_payload:payload,p_strategy_ids:ids,p_expected_version:version,p_expected_strategy_ids:expected} = request.postDataJSON();
       if(version!==null){
@@ -200,9 +143,7 @@ try {
       const tradeId=url.searchParams.get('trade_id')?.slice(3);
       const key=url.searchParams.get('id')?.slice(3);
       if(request.method()==='GET'){
-        legacyDetailReads++;
-        if(onReportStopRead){const run=onReportStopRead;onReportStopRead=null;run();}
-        if(replaceReportOnStopRead){const run=replaceReportOnStopRead;replaceReportOnStopRead=null;run();}
+
         return send([...stops.values()].filter(row=>!tradeId||row.trade_id===tradeId));
       }
       if(request.method()==='POST'){
@@ -237,12 +178,12 @@ try {
   await page.getByRole('button',{name:'登录',exact:true}).click();
   await page.getByRole('button',{name:'记一笔'}).waitFor();
   await page.waitForFunction(()=>Boolean(navigator.serviceWorker.controller));
-  const cachedPdf=await page.evaluate(async()=>{
-    const keys=(await caches.keys()).filter(k=>k.startsWith('tradego2-shell:'));
-    const urls=(await Promise.all(keys.map(async k=>(await (await caches.open(k)).keys()).map(r=>r.url)))).flat();
-    return {module:urls.some(u=>/\/pdf-report-.*\.js$/.test(u)),font:urls.some(u=>/\.ttf$/.test(u))};
+  const cachedAssets=await page.evaluate(async()=>{
+    const keys=(await caches.keys()).filter(key=>key.startsWith('tradego2-shell:'));
+    return (await Promise.all(keys.map(async key=>(await (await caches.open(key)).keys()).map(request=>request.url)))).flat();
   });
-  assert.deepEqual(cachedPdf,{module:true,font:true},'lazy PDF module and font must be in the installed release cache');
+  assert.ok(cachedAssets.some(url=>/index-.*\.js$/.test(url)),'active app bundle must be cached');
+  assert.ok(!cachedAssets.some(url=>/pdf-report-|NotoSansSC/.test(url)),'retired PDF assets must not be cached');
   await page.waitForFunction(id => Boolean(localStorage.getItem('tradego2:offline:' + id + ':workspace')), user.id);
   await context.setOffline(true);
   await page.reload();
@@ -373,19 +314,6 @@ try {
     console.log('PASS: independent browser context receives synchronized trade and local sign-out preserves first context');
   }finally{await secondContext.close();}
 
-  // Simulate a newer Pages deployment removing the old lazy assets after installation.
-  // Installed release must still serve its own PDF module and font from CacheStorage.
-  // Remove files from the real Vite preview server instead of using Playwright
-  // routing, which can intercept a request before the service worker cache.
-  for(const name of await readdir('dist/assets')){
-    if((name.startsWith('pdf-report-') && name.endsWith('.js')) || name.endsWith('.ttf')){
-      const path='dist/assets/'+name;
-      await rename(path,path+'.test-hidden');
-      hiddenAssets.push(path);
-    }
-  }
-  assert.equal(hiddenAssets.length,2,'expected PDF module and font fixtures');
-  // Export real browser-generated files, not mocked file bytes. Only the cloud API is mocked.
   strategies[1].is_active = false;
   for (const row of cloud.values()) {
     row.closed_at = '2026-12-01T10:00:00Z';
@@ -580,7 +508,7 @@ try {
   assert.equal(await buildRow.count(),1);
   const expectedBuild=process.env.GITHUB_ACTIONS==='true'?process.env.GITHUB_SHA.slice(0,12):'本地构建 · 未标记';
   assert.equal(await buildRow.locator('small').textContent(),expectedBuild,'device-visible revision must match tested build');
-  for(const label of ['深色 · 固定','简体中文 · 固定','USD · 固定','XAUUSD / BTCUSD / ETHUSD','MT5 UTC+2 · 固定','不限笔数 · 手动封存','仅保留 PDF']) assert.ok(fixedSettings.includes(label),'fixed product setting missing: '+label);
+  for(const label of ['深色 · 固定','简体中文 · 固定','USD · 固定','XAUUSD / BTCUSD / ETHUSD','MT5 UTC+2 · 固定','不限笔数 · 手动封存']) assert.ok(fixedSettings.includes(label),'fixed product setting missing: '+label);
   await page.screenshot({path:'ui-screenshots/mobile-settings.png',fullPage:true});
   await page.locator('#settings-sessions').click();
   await page.getByRole('heading',{name:'Android browser · 当前会话'}).waitFor();
@@ -650,7 +578,7 @@ try {
       if(dest==='settings')assert.equal(await page.locator('.settings-section').count(),6);
       // Only actionable controls; descriptive text about disabled features is allowed.
       const controls=await page.locator('main').getByRole('button').allTextContents();
-      for(const label of controls)assert.ok(!/草稿箱|批量导入|导入交易|自动备份|手动备份|恢复备份|交易时段|亚洲盘|欧洲盘|美国盘|导出\s*(Excel|CSV|JSON)|注销账户|双重验证|回收站/i.test(label),'retired control on '+dest+': '+label);
+      for(const label of controls)assert.ok(!/PDF|生成并下载|草稿箱|批量导入|导入交易|自动备份|手动备份|恢复备份|交易时段|亚洲盘|欧洲盘|美国盘|导出\s*(Excel|CSV|JSON)|注销账户|双重验证|回收站/i.test(label),'retired control on '+dest+': '+label);
       if(dest==='library'){
         await page.locator('[data-library-mode="tags"]').click();
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'tags overflow at '+width);
@@ -671,219 +599,21 @@ try {
   }
   await page.setViewportSize({width:390,height:844});
   console.log('PASS: responsive restored UI navigation, dashboard, trade filters, analytics, 320/390/820/1280 layouts');
-  const reportForm = page.locator('#report-form');
-  assert.equal(await reportForm.locator('[name=format]').count(),0,'only PDF reports are supported');
-  assert.ok(await reportForm.locator('#report-images').isVisible(),'PDF screenshot options are visible');
-  const scope = reportForm.getByLabel('范围');
-  const download = async () => {
-    const event = page.waitForEvent('download',{timeout:90000});
-    await reportForm.getByRole('button',{name:'生成并下载'}).click();
-    const file = await event;
-    const path = await file.path();
-    return {name:file.suggestedFilename(),path,bytes:await readFile(path)};
-  };
-  const expectedNames = '测试策略甲、测试策略乙';
-  for (const check of await reportForm.locator('[name=include_images]').all()) await check.uncheck();
-  const pdfText = path => execFileSync('pdftotext',['-enc','UTF-8',path,'-'],{encoding:'utf8'}).replace(/\s+/g,'');
-  // Both date and all-cycle PDF downloads must exclude deleted trades and never overwrite cycle reports.
-  await scope.selectOption('date');
-  await reportForm.locator('[name=start]').fill('2026-12-01');
-  await reportForm.locator('[name=end]').fill('2026-12-01');
-  const dated = await download();
-  assert.ok(dated.name.endsWith('.pdf'));
-  assert.ok(pdfText(dated.path).includes('交易3笔·净盈亏$30.00'));
-  assert.ok(!pdfText(dated.path).includes('ETHUSD'));
-  await scope.selectOption('all');
-  const all = await download();
-  assert.ok(all.name.endsWith('.pdf'));
-  assert.ok(pdfText(all.path).includes('交易3笔·净盈亏$30.00'));
-  assert.equal(reportWrites.length,0);
-  await scope.selectOption('cycle');
-  const beforeConcurrentPnl=modern.final_net_pnl;
-  onReportStopRead=()=>{modern.final_net_pnl=Number(beforeConcurrentPnl)+1;};
-  await reportForm.getByRole('button',{name:'生成并下载'}).click();
-  await reportForm.getByText('生成期间云端数据已变化，请重新生成 PDF。',{exact:true}).waitFor();
-  assert.equal(reportWrites.length,0,'changed dataset must not overwrite cloud report');
-  assert.equal(await reportForm.locator('#pdf-ready').isVisible(),false);
-  modern.final_net_pnl=beforeConcurrentPnl;
-  console.log('PASS: changed financial snapshot aborts PDF before cloud upload');
-  const firstPdf = await download();
-  const pdf = await PDFDocument.load(firstPdf.bytes,{updateMetadata:false});
-  assert.ok(pdf.getPageCount()>0);
-  assert.match(pdf.getSubject(),/^TradeGo-report-source-v1:/);
-  const source=JSON.parse(pdf.getSubject().slice('TradeGo-report-source-v1:'.length));
-  assert.match(source.fingerprint,/^[a-f0-9]{64}$/);
-  assert.equal(source.scope.cycleId,cycle.id);
-  assert.equal(source.scope.revision,'report.pdf');
-  // Text extraction alone missed the Android missing-glyph regression.
-  // Inspect embedded font metadata and rasterize the actual generated report.
-  await writeFile('ui-screenshots/sample-cycle-report.pdf',firstPdf.bytes);
-  execFileSync('pdftoppm',['-r','120','-png',firstPdf.path,'ui-screenshots/sample-cycle-report'],{stdio:'inherit'});
-  execFileSync('python3',['tests/check-pdf-render.py',firstPdf.path],{stdio:'inherit'});
-  const firstText = pdfText(firstPdf.path);
-  assert.ok(firstText.includes('交易3笔·净盈亏$30.00'),'PDF total should count each trade only once');
-  assert.ok(firstText.includes('TradeGo2.0'),'header must retain ASCII digits');
-  assert.ok(firstText.includes('最大回撤$0.00'),'strategy drawdown digits must retain their Unicode values');
-  assert.ok(firstText.includes('交易概览'));
-  assert.ok(firstText.includes('来源指纹：'+source.fingerprint.slice(0,16)));
-  assert.ok(firstText.includes('交易明细'));
-  await page.screenshot({path:'ui-screenshots/mobile-report-ready.png',fullPage:true});
-  assert.ok(firstText.includes(expectedNames));
-  assert.ok(firstText.includes('单笔期望$10.00'));
-  assert.ok(firstText.includes('盈亏比3.50:1'));
-  assert.ok(firstText.includes('品种独立统计'));
-  assert.ok(firstText.includes('交易复盘分析'));
-  assert.ok(firstText.includes('测试交易计划'));
-  assert.ok(firstText.includes('移动止损历史'));
-  assert.ok(firstText.includes('保护利润'));
-  assert.ok(firstText.includes('平静'));
-  assert.ok(firstText.includes('遵守交易计划：是'));
-  assert.ok(firstText.includes('追单：否'));
-  assert.ok(firstText.includes('累计交易净盈亏曲线'));
-  assert.ok(firstText.includes('资金对账与权益变化'));
-  assert.ok(firstText.includes('纯交易资金曲线与含资金流水权益曲线'));
-  assert.ok(firstText.includes('资金净流入$0.00·纯交易期末$130.00·当前权益$130.00'));
-  assert.ok(firstText.includes('逐笔交易回撤曲线'));
-  assert.ok(firstText.includes('不绘制实际顺序回撤曲线'));
-  assert.ok(firstText.includes('交易行为与日期统计'));
-  assert.ok(firstText.includes('平均持仓时间'));
-  assert.ok(firstText.includes('所属周期：'));
-  assert.ok(pdfText(all.path).includes('不拼接权益或资金流水'));
-  assert.ok(firstText.includes('交易顺序专项统计（候选口径）'));
-  assert.ok(firstText.includes('实际先后无法确定'));
-  assert.ok(firstText.includes('初始资金$100.00·当前权益$130.00'));
-  assert.ok(firstText.includes('测试策略乙（已停用）'));
-  assert.ok(firstText.includes('未分类'));
-  assert.ok(!firstText.includes('ETHUSD'));
-  await reportForm.getByText('已更新本周期最新 PDF。',{exact:true}).waitFor();
-  assert.equal(reportWrites.length,1);
-  await page.getByRole('button',{name:'分享 PDF',exact:true}).click();
-  await page.getByText('已交给系统分享。',{exact:true}).waitFor();
-  assert.deepEqual(await page.evaluate(()=>window.__sharedPdf),{name:'TradeGo-cycle-1.pdf',type:'application/pdf',size:firstPdf.bytes.length});
-  await page.getByRole('button',{name:'载入云端最新 PDF'}).click();
-  await page.getByText('已载入本周期最新 PDF。',{exact:true}).waitFor();
-  assert.ok(await page.getByRole('button',{name:'预览 PDF',exact:true}).isVisible());
-
-  // A second device replaced the same file while this report was rendering.
-  const reportKey=user.id+'/'+cycle.id+'/'+reportRevision;
-  const concurrentFile=Buffer.from('%PDF-1.4\n% another device report\n%%EOF');
-  replaceReportOnStopRead=()=>reportObjects.set(reportKey,concurrentFile);
-  await download();
-  await reportForm.getByText('生成期间另一设备已更新云端报告，未覆盖；请重新生成。 已下载本地副本。',{exact:true}).waitFor();
-  assert.equal(reportWrites.length,1);assert.deepEqual(reportObjects.get(reportKey),concurrentFile);
-  reportObjects.set(reportKey,firstPdf.bytes);
-  // Re-generate with changed mock data; the same private object key must be overwritten.
-  modern.final_net_pnl=26;
-  await page.getByRole('button',{name:'载入云端最新 PDF'}).click();
-  await reportForm.getByText('数据已变化，报告已过时，请重新生成',{exact:true}).waitFor();
-  assert.equal(reportWrites.length,1,'reading stale report does not overwrite it');
-  const priorReportForm = await reportForm.elementHandle();
+  assert.equal(await page.locator('#report-form, #preview-pdf, #share-pdf, #download-pdf').count(),0);
+  atomicEnabled=true;
+  const beforeAtomic=await page.locator('main').elementHandle();
   await page.getByRole('button',{name:'刷新',exact:true}).click();
-  await page.waitForFunction(el => !el.isConnected, priorReportForm);
-  await reportForm.waitFor({state:'visible'});
-  await scope.selectOption('cycle');
-  for (const check of await page.locator('#report-form [name=include_images]').all()) await check.uncheck();
-  const secondPdf = await download();
-  assert.ok(pdfText(secondPdf.path).includes('交易3笔·净盈亏$31.00'));
-  await reportForm.getByText('已更新本周期最新 PDF。',{exact:true}).waitFor();
-  assert.equal(reportWrites.length,2);
-  assert.equal(reportWrites[0],user.id+'/'+cycle.id+'/report.pdf');
-  assert.equal(reportWrites[1],reportWrites[0]);
-  assert.equal(reportObjects.size,1);
-  const latestEvent = page.waitForEvent('download',{timeout:90000});
-  await reportForm.getByRole('button',{name:'下载本周期最新 PDF'}).click();
-  const latest = await latestEvent;
-  assert.ok(pdfText(await latest.path()).includes('交易3笔·净盈亏$31.00'));
-  // Simulate a completed cleanup epoch. The fresh generation cannot use the old path.
-  reportRevision='report-00000000-0000-4000-8000-000000000123.pdf';
-  reportObjects.delete(reportWrites[0]);
-  const regenerated=await download();
-  assert.ok(pdfText(regenerated.path).includes('交易3笔·净盈亏$31.00'));
-  await reportForm.getByText('已更新本周期最新 PDF。',{exact:true}).waitFor();
-  assert.equal(reportWrites.length,3);
-  assert.equal(reportWrites[2],user.id+'/'+cycle.id+'/'+reportRevision);
-  assert.equal(reportObjects.size,1);
-  // Long Chinese/ASCII review content exercises continuation labels, wrapping and multiple pages.
-  modern.review_notes=('测试长复盘记录 XAUUSD 123456789.01 USD，风险保护与纪律执行。').repeat(75)+' END-OF-LONG-REVIEW';
+  await page.waitForFunction(el=>!el.isConnected,beforeAtomic);
+  assert.ok(atomicReads>0,'existing atomic cloud snapshot must still be read');
   // A synthetic screenshot, generated in the browser; no real user data.
-  imageFixtureBytes=Buffer.from(await page.evaluate(()=>{
+  const imageFixtureBytes=Buffer.from(await page.evaluate(()=>{
     const c=document.createElement('canvas');c.width=540;c.height=960;
     const ctx=c.getContext('2d');ctx.fillStyle='#17212f';ctx.fillRect(0,0,540,960);
     ctx.fillStyle='#ffffff';ctx.font='32px sans-serif';ctx.fillText('TradeGo test image',24,90);
     ctx.strokeStyle='#22c55e';ctx.lineWidth=8;ctx.beginPath();ctx.moveTo(24,800);ctx.lineTo(240,500);ctx.lineTo(320,650);ctx.lineTo(510,170);ctx.stroke();
     return c.toDataURL('image/png').split(',')[1];
   }),'base64');
-  const longImageName='截图边界测试'+('中文图片名称ABC123-'.repeat(14)).slice(0,170)+'END-IMAGE.png';
-  for(const [i,stage] of ['entry','exit'].entries())imageFixtures.push({id:'fixture-image-'+i,trade_id:modern.id,storage_path:user.id+'/'+modern.id+'/'+stage+'/fixture-'+i+'.png',file_name:longImageName,size_bytes:imageFixtureBytes.length,created_at:'2026-12-01T12:00:00Z'});
-  atomicEnabled=true;
-  const reportBeforeLong=await reportForm.elementHandle();
-  await page.getByRole('button',{name:'刷新',exact:true}).click();
-  await page.waitForFunction(el=>!el.isConnected,reportBeforeLong);
-  await reportForm.waitFor({state:'visible'});
-  await scope.selectOption('all');
-  for(const box of await reportForm.locator('[name=include_images]').all())await box.check();
-  const detailReadsBefore=legacyDetailReads,atomicBefore=atomicDetailReads;
-  const originalPnl=modern.final_net_pnl;
-  afterAtomicDetailRead=()=>{modern.final_net_pnl=Number(originalPnl)+1;};
-  await reportForm.getByRole('button',{name:'生成并下载'}).click();
-  await reportForm.getByText('生成期间云端数据已变化，请重新生成 PDF。',{exact:true}).waitFor();
-  modern.final_net_pnl=originalPnl;
-  const longReport=await download();
-  assert.ok(atomicReads>0&&atomicDetailReads>=atomicBefore+4,'atomic read and report fingerprint checks used');
-  assert.equal(legacyDetailReads,detailReadsBefore,'atomic PDF must not query live attachment rows');
-  await writeFile('ui-screenshots/sample-long-report.pdf',longReport.bytes);
-  execFileSync('pdftoppm',['-r','96','-png',longReport.path,'ui-screenshots/sample-long-report'],{stdio:'inherit'});
-  const longText=pdfText(longReport.path);
-  assert.equal((longText.match(/123456789\.01/g)||[]).length,75,'every long-note numeric token must survive extraction');
-  assert.ok(longText.includes('END-OF-LONG-REVIEW'));
-  assert.equal((longText.match(/END-IMAGE\.png/g)||[]).length,2,'both screenshot captions survive pagination');
-  assert.ok(!longText.includes('无法读取的截图'));
-  assert.ok(longText.includes('截图完整性：应嵌入2张·已嵌入2张·缺失0张'));
-  const embeddedImages=execFileSync('pdfimages',['-list',longReport.path],{encoding:'utf8'}).split('\n').filter(row=>/^\s*\d+\s+\d+\s+image\s/.test(row));
-  assert.equal(embeddedImages.length,2,'both actual image objects must be embedded');
-  assert.ok(longText.includes('（续）'));
-  assert.equal(reportWrites.length,3,'all-cycle long report must not overwrite private cycle report');
-  execFileSync('python3',['tests/check-pdf-render.py',longReport.path],{stdio:'inherit'});
-  console.log('PASS: PDF-only reports, unique trade totals, all/date/cycle scopes and mocked PDF overwrite/readback; long report pagination');
-  // Twelve additional screenshots, four stages, same captured trade. No cloud
-  // write during all-cycle export. Remove fixture extras before other UI tests.
-  const imageStart=imageFixtures.length;
-  for(let i=0;i<12;i++){
-    const stage=['entry','position','exit','other'][i%4];
-    imageFixtures.push({id:'bulk-pdf-'+i,trade_id:modern.id,storage_path:user.id+'/'+modern.id+'/'+stage+'/bulk-pdf-'+i+'.png',file_name:'BULK-PDF-'+i+'.png',size_bytes:imageFixtureBytes.length,created_at:'2026-12-01T12:00:00Z'});
-  }
-  const bulkReport=await download();
-  const bulkText=pdfText(bulkReport.path);
-  assert.ok(bulkText.includes('截图完整性：应嵌入14张·已嵌入14张·缺失0张'));
-  for(let i=0;i<12;i++)assert.ok(bulkText.includes('BULK-PDF-'+i+'.png'));
-  const bulkImages=execFileSync('pdfimages',['-list',bulkReport.path],{encoding:'utf8'}).split('\n').filter(row=>/^\s*\d+\s+\d+\s+image\s/.test(row));
-  assert.equal(bulkImages.length,14);
-  await writeFile('ui-screenshots/sample-multi-image-report.pdf',bulkReport.bytes);
-  execFileSync('python3',['tests/check-pdf-render.py',bulkReport.path],{stdio:'inherit'});
-  imageFixtures.splice(imageStart);
-  await scope.selectOption('cycle');
-  unavailableReportImage=imageFixtures[0].storage_path;
-  const writesBefore=reportWrites.length;
-  const incomplete=await download();
-  const incompleteText=pdfText(incomplete.path);
-  assert.ok(incompleteText.includes('截图完整性：应嵌入2张·已嵌入1张·缺失1张'));
-  assert.ok(incompleteText.includes('[无法读取，未嵌入]'));
-  const incompleteDoc=await PDFDocument.load(incomplete.bytes,{updateMetadata:false});
-  assert.equal(incompleteDoc.getSubject(),'TradeGo-incomplete-report');
-  assert.equal((incompleteText.match(/不完整报告·缺失1张截图/g)||[]).length,incompleteDoc.getPageCount());
-  assert.equal(reportWrites.length,writesBefore,'incomplete PDF must never replace cloud report');
-  unavailableReportImage=null;
-  managedReport=true;loseManagedAck=true;
-  for(const check of await reportForm.locator('[name=include_images]').all())await check.uncheck();
-  const managedPdf=await download();
-  await reportForm.getByText('已更新本周期最新 PDF。',{exact:true}).waitFor();
-  assert.equal(managedCommitCount,1);assert.equal(reportWrites.at(-1),user.id+'/'+cycle.id+'/'+managedState().filename);
-  assert.deepEqual(reportObjects.get(reportWrites.at(-1)),managedPdf.bytes);
-  await page.getByRole('button',{name:'载入云端最新 PDF'}).click();
-  await reportForm.getByText('已载入本周期最新 PDF。',{exact:true}).waitFor();
-  console.log('PASS: actual browser managed PDF upload and lost commit acknowledgement recovery');
-  console.log('PASS: 14 actual embedded images across four stages; missing file identifies incomplete PDF on every page and preserves latest cloud report');
-  assert.deepEqual(forbiddenRequests,[],'no cleanup or hard-delete requests, mail dispatch or maintenance invocation');
+
   // New trade selection supports multiple batches and removal.
   await page.getByRole('button',{name:'首页',exact:true}).click();
   await page.locator('.floating').click();
@@ -918,9 +648,9 @@ try {
   const newImages=imageFixtures.filter(i=>i.file_name?.startsWith('new-image-'));
   assert.equal(newImages.length,14);assert.equal(new Set(newImages.map(i=>i.storage_path)).size,14);
   assert.ok(newImages.every(i=>i.storage_path.includes('/other/')));
+  assert.deepEqual(forbiddenRequests,[],'no report, cleanup or maintenance requests');
   console.log('PASS: new trade 14 attachments, partial response failure, reload recovery and no duplicate trade/image');
 
 } finally {
-  try{for(const path of hiddenAssets)await rename(path+'.test-hidden',path);}
-  finally{await browser.close();}
+  await browser.close();
 }

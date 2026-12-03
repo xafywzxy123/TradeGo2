@@ -3,9 +3,7 @@ import assert from 'node:assert/strict';
 import {chromium} from 'playwright';
 import {performance} from 'node:perf_hooks';
 import {createHash,randomUUID} from 'node:crypto';
-import {execFileSync} from 'node:child_process';
-import {mkdir,writeFile,readFile} from 'node:fs/promises';
-import {PDFDocument} from 'pdf-lib';
+import {mkdir,writeFile} from 'node:fs/promises';
 const origin='http://127.0.0.1:4173',host='https://bdzujkqrlfaafpqapwbo.supabase.co';
 const user={id:'00000000-0000-4000-8000-000000000902',email:'stress@example.invalid',aud:'authenticated',app_metadata:{},user_metadata:{}};
 const account={id:randomUUID(),name:'主账户',initial_capital:'100.00',version:1};
@@ -20,7 +18,7 @@ const originalLive=trades.filter(t=>!t.deleted_at);
 const measures={},errors=[],unexpected=[];let writes=0,snapshots=0;
 const browser=await chromium.launch();
 try{
- const context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:2,acceptDownloads:true});
+ const context=await browser.newContext({viewport:{width:390,height:844},deviceScaleFactor:2});
  await context.route('**/*',async route=>{
   const u=new URL(route.request().url()),req=route.request(),send=json=>route.fulfill({json});
   if(u.origin===origin)return route.continue();
@@ -98,23 +96,6 @@ try{
  assert.equal(await page.locator('#analysis-group-select option').count(),31);
  await measure('calendar',async()=>{await page.getByRole('button',{name:'日历',exact:true}).click();await page.locator('[data-calendar-mode="year"]').click();});
  assert.equal(await page.locator('[data-calendar-month]').count(),12);
- // Date report deliberately limits render workload to 60 trades while still
- // capturing the entire 1260-row workspace. No cycle report upload.
- await page.getByRole('button',{name:'更多',exact:true}).click();await page.getByRole('button',{name:'数据中心',exact:true}).click();
- const form=page.locator('#report-form');
- await form.locator('[name=scope]').selectOption('date');await form.locator('[name=start]').fill(day(0).slice(0,10));await form.locator('[name=end]').fill(day(59).slice(0,10));
- for(const box of await form.locator('[name=include_images]').all())await box.uncheck();
- let pdf;
- await measure('pdf60Trades',async()=>{
-  const event=page.waitForEvent('download',{timeout:120000});await form.getByRole('button',{name:'生成并下载'}).click();pdf=await event;
- });
- const file=await pdf.path(),bytes=await readFile(file),doc=await PDFDocument.load(bytes,{updateMetadata:false});
- const extracted=execFileSync('pdftotext',['-enc','UTF-8',file,'-'],{encoding:'utf8'}).replace(/\s+/g,'');
- assert.ok(extracted.includes('交易60笔·净盈亏$12.00'));assert.ok(extracted.includes('截图完整性：应嵌入0张·已嵌入0张·缺失0张'));
- for(let i=0;i<60;i++)assert.ok(extracted.includes('STRESS-'+String(i).padStart(4,'0')));
- assert.ok(!extracted.includes('STRESS-0060'));assert.ok(!extracted.includes('STRESS-1200'));
- measures.pdf={pages:doc.getPageCount(),bytes:bytes.length};
- await writeFile('ui-screenshots/stress/60-trade-report.pdf',bytes);
  // Re-open offline; confirmed historical records are intentionally not cached.
  await context.setOffline(true);await page.reload();await page.getByRole('heading',{name:'离线交易录入'}).waitFor();
  await page.getByRole('button',{name:'记一笔'}).click();await page.getByLabel('最终净盈亏（USD）').fill('0.01');
@@ -125,5 +106,5 @@ try{
  assert.equal(await page.locator('.core-metrics .metric').last().locator('strong').textContent(),'1201');
  assert.deepEqual(errors,[]);assert.deepEqual(unexpected,[]);
  await writeFile('ui-screenshots/stress/measurements.json',JSON.stringify({fixtureTrades:1260,liveTrades:1200,snapshots,storage,measures},null,2));
- console.log('PASS: 1260 mocked browser rows, 1200 live IDs across 24 pages, 60-trade PDF, offline reload and one sync; measurements '+JSON.stringify(measures));
+ console.log('PASS: 1260 mocked browser rows, 1200 live IDs across 24 pages, offline reload and one sync; measurements '+JSON.stringify(measures));
 }finally{await browser.close();}

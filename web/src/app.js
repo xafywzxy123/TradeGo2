@@ -9,12 +9,9 @@ import { journalNoteFields, reviewPayload, reviewBreakdown } from './review.js';
 import { tradePriceMovement } from './trade-price-movement.js';
 import { offlineStore, syncQueuedTrades, assertCycleSealReady } from './offline.js';
 import { bindPwaControls, pwaControls, checkAppUpdate } from './install.js';
-import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport, cycleReportRevision, assertReportRevision, samePdfBytes, previewPdf, sharePdf, readReportDetails, verifyReportSnapshot, checkCycleReportSource, captureCycleReportVersion } from './reports.js';
-import {makeReportSource,sourceStatusText} from './report-source.js';
-import {reportAnalysis} from './report-analysis.js';
 import {SnapshotChangedError} from './snapshot.js';
 import { calendarDays, groupTrades, shiftMonth, strategyBreakdown, strategyIdsOf, symbolBreakdown, tradeDay, tradeStatistics } from './analytics.js';
-import { readImages, signImages, stages, uploadQueuedImage, validateImage } from './images.js';
+import { readImages, signImages, uploadQueuedImage, validateImage } from './images.js';
 import {attachmentStore,persistAttachedTrade,persistImageAddition,reconcileAttachedTrades,syncAttachedTrade,withAttachmentRemoval,withAttachmentLock} from './attachment-queue.js';
 import {newImageFields,bindNewImages} from './new-image-picker.js';
 import { client, readStopHistory, writeStopHistory, deleteStopHistory, readTradeTags, readWorkspace, recoveryLanding, redirectTo, emailChangeLanding, emailChangeRedirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade, writeTradeWithStrategies, writeQueuedTrade } from './data.js';
@@ -348,7 +345,7 @@ function render() {
     state.page === 'library' ? renderLibrary(strategies, tags, trades.filter(t=>!t.deleted_at)) :
     state.page === 'analytics' ? renderAnalytics(analysisTrades, strategies, tags, equityCycles, equityCycle, equityRows, trades.filter(t=>t.cycle_id===equityCycle?.id&&!t.deleted_at&&!t.closed_at),state.analysisScope==='cycle'&&!state.analyticsSymbol&&!state.analyticsDirection&&!state.analysisStrategies.length?cycle:null) :
     state.page === 'calendar' ? renderCalendar(live, month, state.day, today) :
-    state.page === 'reports' ? renderDataCenter(cycle,trades,cycles,entries) :
+    state.page === 'reports' ? renderDataCenter(trades,cycles,entries) :
     state.page==='settings'?renderSettings(account,entries):
     state.page==='trades'?renderTradePage(pageTrades,selectedTrade,filtered.length,pageCount):''}
     </main></div>${cycle?.status === 'active' && ['overview', 'trades'].includes(state.page) ? '<button class="primary floating" id="new-trade" aria-label="新增交易 · 记一笔">＋ 新增交易</button>' : ''}`;
@@ -536,7 +533,6 @@ function render() {
         return unwrap(await client.rpc('archive_trading_cycle', { p_cycle_id: cycle.id }));
       });
   };
-  bindReports(cycle);
   bindPwaControls(installInstructions);
   const charts=[['#chart','equity','#f4b83f'],['#pnl-chart','pnl','#22c55e']];
   const visible=charts.map(([selector,key,color])=>({canvas:root.querySelector(selector),key,color})).filter(x=>x.canvas);
@@ -741,169 +737,13 @@ function renderSettings(account,entries){
  return '<div class="settings-grid"><section class="card settings-section"><h2>账户设置</h2>'+settingsRow('登录邮箱',state.user.email??'—','<button id="settings-email">修改邮箱</button>')+settingsRow('交易账户',account.name)+settingsRow('账户默认初始资金',money(account.initial_capital)+' · USD',link('funds','资金管理'))+'</section>'+
  '<section class="card settings-section"><h2>显示设置</h2>'+settingsRow('主题','深色 · 固定')+settingsRow('语言','简体中文 · 固定')+settingsRow('结算货币','USD · 固定')+'</section>'+
  '<section class="card settings-section"><h2>交易设置</h2>'+settingsRow('交易品种','XAUUSD / BTCUSD / ETHUSD')+settingsRow('交易时间','MT5 UTC+2 · 固定')+settingsRow('交易周期','不限笔数 · 手动封存',link('funds','管理周期'))+'</section>'+
- '<section class="card settings-section"><h2>数据管理</h2>'+settingsRow('云端同步',sync,'<button id="settings-refresh">刷新同步</button>')+settingsRow('本地已同步快照','手动清理；不删除待同步交易或应用文件','<button id="settings-clear-cache" '+(entries.length?'disabled':'')+'>清理缓存</button>')+settingsRow('PDF 交易报告','仅保留 PDF',link('reports','数据中心'))+'</section>'+
+ '<section class="card settings-section"><h2>数据管理</h2>'+settingsRow('云端同步',sync,'<button id="settings-refresh">刷新同步</button>')+settingsRow('本地已同步快照','手动清理；不删除待同步交易或应用文件','<button id="settings-clear-cache" '+(entries.length?'disabled':'')+'>清理缓存</button>')+'</section>'+
  '<section class="card settings-section"><h2>安全设置</h2>'+settingsRow('可选安全邮件','偏好存储；邮件发送尚未接入','<button id="settings-security-mail">管理偏好</button>')+settingsRow('密码管理','通过验证邮件重置','<button id="settings-password">重置密码</button>')+settingsRow('登录会话','仅显示本账户的登录会话','<button id="settings-sessions">查看会话</button>')+settingsRow('其他设备','撤销其他会话刷新令牌，保留本设备','<button id="settings-other-sessions">退出其他设备</button>')+settingsRow('当前设备','退出仅结束本设备会话，不影响其他设备','<button id="settings-signout">退出登录</button>')+'</section>'+
  '<section class="card settings-section"><h2>应用信息</h2>'+settingsRow('应用版本','TradeGo 2.0')+settingsRow('构建编号',buildLabel)+settingsRow('应用更新','保留待同步交易，不需要清除浏览器数据','<button id="settings-update">检查更新</button>')+settingsRow('安装方式','浏览器菜单添加至主屏幕；支持时可直接安装')+'<div class="settings-install">'+pwaControls+'</div></section></div>';
 }
-function renderDataCenter(cycle,trades,cycles,entries){
- const live=trades.filter(t=>!t.deleted_at);
- return '<section class="card data-hero"><div class="section-head"><h2>云端数据概览</h2><span class="library-status active-status">私有账户</span></div>'+metricCards([['正式交易',live.length],['交易周期',cycles.length],['待同步',entries.length,entries.length?'negative':'']],'data-metrics')+'<p class="muted chart-note">Supabase 云同步 · PDF 文件私有存储。不同周期的报告独立保存；本周期重新生成覆盖最新版。</p><div class="data-links"><button data-page="settings">同步与账户设置 ›</button></div></section>'+renderReports(cycle);
-}
-function renderReports(cycle) {
-  return `<section class="card report-card"><div class="section-head"><h2>PDF 交易报告</h2><span class="library-status">PDF · USD</span></div>
-    <p class="muted chart-note">包含交易统计、资金曲线和交易明细。</p><form id="report-form"><div class="report-layout"><div class="report-options"><div class="fields">
-      <label>范围<select name="scope">
-        ${cycle ? '<option value="cycle">当前周期</option>' : ''}
-        <option value="all">全部周期</option><option value="date">自定义日期</option></select></label>
-      <p class="muted">时间：MT5 UTC+2</p>
-    </div><div id="report-dates" class="fields" hidden>
-      <label>开始日期 · UTC+2<input name="start" type="date" disabled required></label>
-      <label>结束日期 · UTC+2<input name="end" type="date" disabled required></label>
-    </div>
-    <label class="check" id="report-images"><input type="checkbox" name="include_images" checked>包含交易截图</label></div><aside class="report-controls"><h3>生成报告</h3><p class="muted chart-note">当前周期保存云端最新版本；全部周期和日期范围仅下载。</p>
-    <p role="status"></p><div class="cycle-actions report-buttons">
-      <button type="submit" class="primary">生成并下载</button>
-      ${cycle ? '<button type="button" id="latest-report">下载本周期最新 PDF</button><button type="button" id="load-report">载入云端最新 PDF</button>' : ''}</div></aside></div>
-      <section id="pdf-ready" hidden><p id="pdf-ready-label" class="muted"></p><div class="cycle-actions">
-        <button type="button" id="preview-pdf">预览 PDF</button><button type="button" id="share-pdf">分享 PDF</button><button type="button" id="download-pdf">下载 PDF</button>
-      </div><p class="muted">分享的是 PDF 文件；不公开云端报告链接。不支持系统分享的设备会下载文件。</p></section>
-    </form></section>`;
-}
-
-function bindReports(cycle) {
-  const form = root.querySelector('#report-form');
-  if (!form) return;
-  const scopeField = form.elements.namedItem('scope');
-  const userId = state.user.id;
-  let current = null;
-  const panel = form.querySelector('#pdf-ready');
-  const stillHere = () => form.isConnected && state.user?.id === userId;
-  const showFile = (file, filename, source) => {
-    if(!stillHere())return;
-    current={file,filename};
-    panel.hidden=false;
-    panel.querySelector('#pdf-ready-label').textContent=source+' · '+filename+' · '+(file.size/1024).toFixed(1)+' KB';
-  };
-  const clearFile = () => {current=null;panel.hidden=true;};
-  form.querySelector('#preview-pdf').onclick=()=>{if(current&&stillHere())previewPdf(current.file);};
-  form.querySelector('#download-pdf').onclick=()=>{if(current&&stillHere())downloadFile(current.file,current.filename);};
-  form.querySelector('#share-pdf').onclick=async()=>{
-    if(!current||!stillHere())return;
-    try{
-      const result=await sharePdf(current.file,current.filename);
-      if(stillHere())notice(form,result==='downloaded'?'此设备不支持文件分享，已下载 PDF。':result==='cancelled'?'已取消分享。':'已交给系统分享。');
-    }catch(e){if(stillHere())notice(form,'分享失败，请使用下载 PDF。',true);}
-  };
-  form.addEventListener('change',clearFile);
-  scopeField.onchange = () => {
-    const dates = form.querySelector('#report-dates');
-    dates.hidden = scopeField.value !== 'date';
-    dates.querySelectorAll('input').forEach(input => { input.disabled = dates.hidden; });
-  };
-  form.onsubmit = event => {
-    event.preventDefault();
-    submit(form, async values => {
-      clearFile();
-      const scope = values.get('scope');
-      const start = values.get('start');
-      const end = values.get('end');
-      if (scope === 'date' && (!start || !end || start > end)) throw new Error('结束日期不能早于开始日期。');
-      // Bind the deletion epoch before reading the fresh cloud dataset, never an
-      // old offline workspace snapshot. The RPC is intentionally mandatory.
-      await withAttachmentLock(userId,()=>reconcileAttachedTrades(storeFor(userId),attachmentStore(userId)));
-      if(storeFor(userId).list().some(e=>e.attachmentIds?.length))throw Error('本机还有待同步截图，请先完成同步再生成 PDF。');
-      const revision=scope==='cycle'?await cycleReportRevision(cycle.id):null;
-      let baseline=null,baselineKnown=false;
-      if(revision){try{baseline=await captureCycleReportVersion(userId,cycle.id,revision);baselineKnown=true;}catch{/* local report remains available, no blind overwrite */}}
-      const workspace=await readWorkspace({includeDetails:true});
-      if(!stillHere())return;
-      const freshCycle=scope==='cycle'?workspace.cycles.find(c=>c.id===cycle.id):null;
-      if(scope==='cycle'&&!freshCycle)throw Error('周期已变化，请刷新。');
-      const trades = reportTrades(workspace, scope, cycle?.id, start, end);
-      if (!trades.length) throw new Error('该范围没有可导出的交易。');
-      const rows = exportRows(trades, workspace);
-      const selectedStages=values.has('include_images') ? Object.keys(stages) : [];
-      const details=await readReportDetails(trades,selectedStages,workspace);
-      if(!stillHere())return;
-      await verifyReportSnapshot(workspace,trades,selectedStages,details);
-      if(!stillHere())return;
-      const source=await makeReportSource(workspace,details,{kind:scope,cycleId:cycle?.id,revision,start,end,stages:selectedStages});
-      if(!stillHere())return;
-      const filename = 'TradeGo-' + (scope === 'cycle' ? 'cycle-' + cycle.cycle_number : scope === 'date' ? start + '_' + end : 'all');
-      notice(form, '正在生成 PDF…');
-      const label = scope === 'cycle' ? title(freshCycle) : scope === 'date' ? start + ' 至 ' + end : '全部周期';
-      let makePdf;
-      try { ({makePdf} = await import('./pdf-report.js')); }
-      catch {
-        checkAppUpdate().catch(()=>{});
-        throw new Error('PDF 模块加载失败，可能是应用版本更新或网络异常。请联网，关闭并重新打开 TradeGo；如显示「更新应用」，先更新再生成。无需清除浏览器数据。');
-      }
-      const analysis=reportAnalysis(trades,{cycle:freshCycle,cash:workspace.cash});
-      const { file, skipped } = await makePdf({ label, trades, rows, analysis, strategies: workspace.strategies, tags: workspace.tags, selectedStages, details, source,
-        progress: (current,total) => notice(form, '正在处理交易截图 ' + current + '/' + total + '…'),
-      });
-      if(!stillHere())return;
-      await verifyReportSnapshot(workspace,trades,selectedStages,details);
-      if(!stillHere())return;
-      if(revision)await assertReportRevision(cycle.id,revision);
-      let saved = false;
-      let uploaded = false;
-      if (scope === 'cycle' && !skipped && !baselineKnown)notice(form,'无法核验已有云端报告，未覆盖；已下载本地副本。',true);
-      if (scope === 'cycle' && !skipped && baselineKnown) {
-        try {
-          await saveCycleReport(userId,cycle.id,file,revision,baseline,async()=>{if(!stillHere())throw Error('报告页面已离开。');await verifyReportSnapshot(workspace,trades,selectedStages,details);},source.fingerprint);
-          uploaded = true;
-          const stored = await readCycleReport(userId,cycle.id,revision);
-          saved = await samePdfBytes(file,stored);
-          if(!saved)throw new Error('云端文件与本地文件不同');
-        } catch (error) {
-          if(stillHere())notice(form, uploaded?'PDF 已上传，但云端回读校验未通过。请重新载入最新报告。':error?.name==='ReportConflictError'?error.message+' 已下载本地副本。':error?.message?.includes('50 MiB')?error.message:'PDF 已生成，但云端保存未确认。已下载本地副本。', true);
-        }
-      }
-      if(!stillHere())return;
-      if(revision)await assertReportRevision(cycle.id,revision);
-      // If a concurrent edit raced the cloud write, do not present it as a verified
-      // current report. Storage upsert is not atomic with the data read checks.
-      if(uploaded){
-        try{await verifyReportSnapshot(workspace,trades,selectedStages,details);}
-        catch{if(stillHere())notice(form,'上传期间数据变化或校验失败，云端报告可能已过时，请重新生成。',true);return;}
-      }
-      if(!stillHere())return;
-      showFile(file,filename+'.pdf',skipped?'不完整报告 · 缺失 '+skipped+' 张截图':'本次生成');
-      downloadFile(file, filename + '.pdf');
-      if (saved) notice(form, '已更新本周期最新 PDF。');
-      else if (skipped) notice(form, 'PDF 已下载（不完整报告）。' + skipped + ' 张截图无法读取' +
-        (scope === 'cycle' ? '，云端报告未覆盖。' : '。'), true);
-      else if (scope !== 'cycle') notice(form, 'PDF 已下载。');
-    });
-  };
-  const load = form.querySelector('#load-report');
-  if(load)load.onclick=async()=>{
-    load.disabled=true;
-    try{
-      const file=await readCycleReport(userId,cycle.id);
-      const status=await checkCycleReportSource(file,cycle.id);
-      if(stillHere()){showFile(file,'TradeGo-cycle-'+cycle.cycle_number+'.pdf','云端最近生成报告 · '+sourceStatusText(status));notice(form,status==='matched'?'已载入本周期最新 PDF。':sourceStatusText(status),status!=='matched');}
-    }catch{if(stillHere())notice(form,'无法载入云端报告，请先生成报告。',true);}
-    finally{load.disabled=false;}
-  };
-  const latest = form.querySelector('#latest-report');
-  if (latest) latest.onclick = async () => {
-    latest.disabled = true;
-    try {
-      const file=await readCycleReport(userId,cycle.id);
-      if(!stillHere())return;
-      const status=await checkCycleReportSource(file,cycle.id);
-      if(!stillHere())return;
-      showFile(file,'TradeGo-cycle-'+cycle.cycle_number+'.pdf','云端最近生成报告 · '+sourceStatusText(status));
-      downloadFile(file, 'TradeGo-cycle-' + cycle.cycle_number + '.pdf');
-      notice(form,status==='matched'?'已下载本周期最新 PDF。':'已下载历史报告。'+sourceStatusText(status),status!=='matched');
-    } catch (error) {
-      notice(form, '无法下载本周期 PDF。请先生成报告，或刷新后重试。', true);
-    } finally {
-      latest.disabled = false;
-    }
-  };
+function renderDataCenter(trades,cycles,entries){
+ const tradeCount=trades.filter(t=>!t.deleted_at).length;
+ return '<section class="card data-hero"><h2>云端数据概览</h2>'+metricCards([['正式交易',tradeCount],['交易周期',cycles.length],['待同步',entries.length,entries.length?'negative':'']],'data-metrics')+'<div class="data-links"><button data-page="settings">同步与账户设置 ›</button></div></section>';
 }
 
 function renderLibrary(strategies,tags,trades){

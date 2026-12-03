@@ -8,7 +8,7 @@ on:
 
 concurrency:
   group: tradego2-ui-review-${{ github.ref }}
-  # Preserve in-flight PDF rendering artifacts for review rather than canceling them.
+  # Preserve in-flight browser artifacts for review rather than canceling them.
   cancel-in-progress: false
 
 permissions:
@@ -35,7 +35,6 @@ jobs:
         run: |
           npm install --no-save --package-lock=false --no-audit --no-fund playwright@1.57.0
           npx playwright install --with-deps chromium
-          command -v pdftotext >/dev/null || (sudo apt-get update && sudo apt-get install -y poppler-utils)
       - name: Test offline browser flow
         run: |
           node node_modules/vite/bin/vite.js preview --host 127.0.0.1 --port 4173 --strictPort &

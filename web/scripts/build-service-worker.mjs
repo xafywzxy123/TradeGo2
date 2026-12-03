@@ -5,7 +5,7 @@ const html = await readFile('dist/index.html', 'utf8');
 const source = await readFile('scripts/service-worker.js', 'utf8');
 const assets = [...html.matchAll(/(?:src|href)="(\.\/assets\/[^"]+)"/g)].map(match => match[1]);
 if (!assets.length) throw new Error('No entry assets found in the production HTML.');
-// Cache every versioned build asset, including lazy PDF code and its font.
+// Cache every versioned build asset for offline use.
 async function walk(dir) {
   const entries = await readdir('dist/' + dir, {withFileTypes:true});
   const nested = await Promise.all(entries.map(e => e.isDirectory() ? walk(dir+'/'+e.name) : ['./'+dir+'/'+e.name]));
