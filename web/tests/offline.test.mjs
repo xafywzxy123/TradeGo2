@@ -1,3 +1,4 @@
+import { tradePriceMovement } from "../src/trade-price-movement.js";
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { offlineStore, syncQueuedTrades, normalizeQueuedTrade } from '../src/offline.js';
@@ -193,4 +194,14 @@ test('lost cleanup acknowledgement resolved by read-only status without repeatin
  await assert.rejects(()=>submitCleanup({trade,lock:async()=>{attempts++;throw Error('offline');},status:async()=>({jobs:[{...job,cycle_id:'other'}]})}),/尚未确认/);
  assert.equal(attempts,2);
  assert.match(cleanupStatusText({state:'completed'}),/残留复查/);
+});
+
+test('trade price movement uses execution direction and the symbol point size', () => {
+  const gold = {symbol_code:'XAUUSD',open_price:'2642.75',close_price:'2637.42'};
+  assert.deepEqual(tradePriceMovement({...gold,direction:'short'}),{difference:'+5.33',points:'+533'});
+  assert.deepEqual(tradePriceMovement({...gold,direction:'long'}),{difference:'-5.33',points:'-533'});
+  assert.deepEqual(tradePriceMovement({symbol_code:'BTCUSD',direction:'long',open_price:'80000.09',close_price:'80000.10'}),{difference:'+0.01',points:'+1'});
+  assert.deepEqual(tradePriceMovement({symbol_code:'ETHUSD',direction:'long',open_price:'2800.1',close_price:'2800.1'}),{difference:'0.0',points:'0'});
+  assert.deepEqual(tradePriceMovement({symbol_code:'ETHUSD',direction:'long',open_price:'2800.1',close_price:'2800.3'}),{difference:'+0.2',points:'+2'});
+  assert.equal(tradePriceMovement({...gold,direction:'short',close_price:null}),null);
 });

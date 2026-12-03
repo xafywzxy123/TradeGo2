@@ -103,7 +103,7 @@ try{
  await page.getByRole('button',{name:'更多',exact:true}).click();await page.getByRole('button',{name:'数据中心',exact:true}).click();
  const form=page.locator('#report-form');
  await form.locator('[name=scope]').selectOption('date');await form.locator('[name=start]').fill(day(0).slice(0,10));await form.locator('[name=end]').fill(day(59).slice(0,10));
- for(const box of await form.locator('[name=stages]').all())await box.uncheck();
+ for(const box of await form.locator('[name=include_images]').all())await box.uncheck();
  let pdf;
  await measure('pdf60Trades',async()=>{
   const event=page.waitForEvent('download',{timeout:120000});await form.getByRole('button',{name:'生成并下载'}).click();pdf=await event;

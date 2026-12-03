@@ -5,7 +5,8 @@ import {chronologyStats,chronologyReason,percentText,streakText} from './chronol
 import { dashboardDays, dashboardWindow } from './dashboard.js';
 import {sparkSamples} from './chart-samples.js';
 import { stopTimeline, stopPayload } from './stop-history.js';
-import { disciplineFields, reviewTextFields, reviewPayload, reviewStatusLabel, reviewBreakdown } from './review.js';
+import { journalNoteFields, reviewPayload, reviewBreakdown } from './review.js';
+import { tradePriceMovement } from './trade-price-movement.js';
 import { offlineStore, syncQueuedTrades, assertCycleSealReady } from './offline.js';
 import { bindPwaControls, pwaControls, checkAppUpdate } from './install.js';
 import { downloadFile, exportRows, readCycleReport, reportTrades, saveCycleReport, cycleReportRevision, assertReportRevision, samePdfBytes, previewPdf, sharePdf, readReportDetails, verifyReportSnapshot, checkCycleReportSource, captureCycleReportVersion } from './reports.js';
@@ -13,10 +14,9 @@ import {makeReportSource,sourceStatusText} from './report-source.js';
 import {reportAnalysis} from './report-analysis.js';
 import {SnapshotChangedError} from './snapshot.js';
 import { calendarDays, groupTrades, shiftMonth, strategyBreakdown, strategyIdsOf, symbolBreakdown, tradeDay, tradeStatistics } from './analytics.js';
-import { imageStage, readImages, signImages, stages, uploadQueuedImage, validateImage } from './images.js';
+import { readImages, signImages, stages, uploadQueuedImage, validateImage } from './images.js';
 import {attachmentStore,persistAttachedTrade,persistImageAddition,reconcileAttachedTrades,syncAttachedTrade,withAttachmentRemoval,withAttachmentLock} from './attachment-queue.js';
 import {newImageFields,bindNewImages} from './new-image-picker.js';
-import {submitCleanup,cleanupStatusText} from './cleanup-status.js';
 import { client, readStopHistory, writeStopHistory, deleteStopHistory, readTradeTags, readWorkspace, recoveryLanding, redirectTo, emailChangeLanding, emailChangeRedirectTo, setTradeTag, unwrap, writeCash, writeMistakeTag, writeStrategy, writeTrade, writeTradeWithStrategies, writeQueuedTrade } from './data.js';
 import { cashDelta, cashCents, usdCents, sumCents, fromCents, compareTrades, FinancialDataError, curves, money, serverInput, serverTime, summarize } from './metrics.js';
 
@@ -28,7 +28,7 @@ const buildLabel=/^[0-9a-f]{40}$/.test(sourceRevision)?sourceRevision.slice(0,12
 const strategyActive = s => s.is_active !== false && !s.deleted_at;
 const strategyDirection = { long: '做多', short: '做空', both: '双向' };
 const cashTypes = { deposit: '存入', withdrawal: '取出', adjustment: '调整' };
-const state = { user: null, workspace: null, cycle: null, page: 'overview', authMode: emailChangeLanding ? 'emailChange' : recoveryLanding ? 'recoveryPending' : 'login', period: 'day', allAnalytics: false, analyticsSymbol: '', analyticsStrategy: '', month: null, day: null, more: false, tradeSymbol: '', tradeDirection: '', tradeResult: '', tradeSearch: '', dashboardRange:'all', dashboardDay:null, tradeSelected:null, tradePage:1, tradePageSize:10, tradeFrom:'', tradeTo:'', analysisScope:'cycle', analysisFrom:'', analysisTo:'', analysisDirection:'', analysisStrategies:[], analysisGroup:'', analysisEquityCycle:null, calendarMode:'month', libraryMode:'strategies', libraryStatus:'all', librarySearch:'', cashFilter:'', recycleScope:'all', recycleSymbol:'', recycleSearch:'', recycleSelected:[] };
+const state = { user: null, workspace: null, cycle: null, page: 'overview', authMode: emailChangeLanding ? 'emailChange' : recoveryLanding ? 'recoveryPending' : 'login', period: 'day', allAnalytics: false, analyticsSymbol: '', analyticsStrategy: '', month: null, day: null, more: false, tradeSymbol: '', tradeDirection: '', tradeResult: '', tradeSearch: '', dashboardRange:'all', dashboardDay:null, tradeSelected:null, tradePage:1, tradePageSize:10, tradeFrom:'', tradeTo:'', analysisScope:'cycle', analysisFrom:'', analysisTo:'', analysisDirection:'', analysisStrategies:[], analysisGroup:'', analysisEquityCycle:null, calendarMode:'month', libraryMode:'strategies', libraryStatus:'all', librarySearch:'', cashFilter:'' };
 let recoveryUserId = null;
 const recovering = () => state.authMode.startsWith('recovery') || state.authMode==='emailChange';
 let loadVersion = 0;
@@ -202,14 +202,6 @@ async function refresh() {
   try {
     if (!navigator.onLine) throw new Error('当前离线。');
     workspace = await readWorkspace();
-    workspace.cleanupJobs=[];workspace.cleanupEnabled=false;workspace.cleanupStatusKnown=false;
-    try{
-      const cleanup=await client.rpc('my_trade_cleanup_status');
-      if(!cleanup.error&&Array.isArray(cleanup.data?.jobs)){
-        workspace.cleanupJobs=cleanup.data.jobs;
-        workspace.cleanupEnabled=cleanup.data.enabled===true;workspace.cleanupStatusKnown=true;
-      }
-    }catch{/* Older API/network: read-only preview remains, never enable deletion. */}
   } catch (error) {
     if (version !== loadVersion || state.user?.id !== userId) return;
     if(error instanceof FinancialDataError||error instanceof SnapshotChangedError)throw error;
@@ -291,22 +283,22 @@ function renderDistribution(trades) {
     <div class="distribution-body"><div class="donut" role="img" aria-label="交易品种分布，共 ${total} 笔" style="--donut:${total?'conic-gradient('+segments.join(',')+')':'#263244'}"><div><strong>${total}</strong><small>总交易</small></div></div>
     <div class="distribution-legend">${symbols.map((code,i)=>`<div><span style="--symbol-color:${colors[i]}">${code}</span><b>${total?(100*counts[i]/total).toFixed(1):'0.0'}%</b></div>`).join('')}</div></div></section>`;
 }
-function renderTable(trades, recycled, emptyText = '这个周期还没有交易', full=false) {
-  if (!trades.length) return `<div class="empty">${recycled ? '回收站为空' : emptyText}</div>`;
+function renderTable(trades, emptyText = '这个周期还没有交易', full=false) {
+  if (!trades.length) return `<div class="empty">${emptyText}</div>`;
   return `<div class="table-wrap trade-table"><table role="table"><thead><tr><th>品种</th><th>方向</th><th>开仓 / 平仓 · UTC+2</th>${full?'<th class="desktop-price">开仓价</th><th class="desktop-price">平仓价</th><th class="desktop-price">仓位</th>':''}
     <th>净盈亏 (USD)</th><th>R 值</th><th>结果</th><th>操作</th></tr></thead><tbody>${trades.map(t => `<tr role="row" class="trade-row ${full&&state.tradeSelected===t.id?'selected-trade':''}">
-    <td role="cell" class="trade-symbol"><span class="symbol-icon symbol-${html(t.symbol_code)}" aria-hidden="true">${symbolMark(t.symbol_code)}</span><strong>${html(t.symbol_code)}</strong>${t.review_status ? `<small class="review-label muted">${reviewStatusLabel(t.review_status)}</small>` : ''}</td>
+    <td role="cell" class="trade-symbol"><span class="symbol-icon symbol-${html(t.symbol_code)}" aria-hidden="true">${symbolMark(t.symbol_code)}</span><strong>${html(t.symbol_code)}</strong></td>
     <td role="cell" class="trade-direction"><span class="pill ${t.direction==='long'?'positive':'negative'}">${t.direction === 'long' ? '做多' : '做空'}</span></td>
     <td role="cell" class="trade-time"><small>${dateText(t.opened_at)}</small><small>→ ${dateText(t.closed_at)}</small>${full&&(t.review_notes||t.entry_reason)?`<small class="trade-note">${html(t.review_notes||t.entry_reason)}</small>`:''}</td>
     ${full?`<td class="desktop-price">${html(t.open_price??'—')}</td><td class="desktop-price">${html(t.close_price??'—')}</td><td class="desktop-price">${html(t.quantity??'—')} ${html(t.quantity_unit??'')}</td>`:''}<td role="cell" class="trade-pnl ${pnlTone(t.final_net_pnl)}"><strong>${money(t.final_net_pnl)}</strong><small class="trade-currency" aria-hidden="true">USD</small></td>
     <td role="cell" class="trade-r"><small>R</small> <b>${t.r_multiple == null ? '—' : Number(t.r_multiple).toFixed(2)}</b></td>
     <td role="cell" class="trade-result"><span class="pill ${pnlTone(t.final_net_pnl)}">${resultName(t.final_net_pnl)}</span></td>
-    <td role="cell" class="trade-action"><button class="row-action" data-trade="${html(t.id)}">${recycled ? '恢复' : '查看'} <span aria-hidden="true">›</span></button></td></tr>`).join('')}</tbody></table></div>`;
+    <td role="cell" class="trade-action"><button class="row-action" data-trade="${html(t.id)}">查看 <span aria-hidden="true">›</span></button></td></tr>`).join('')}</tbody></table></div>`;
 }
 function renderTradeFilters() {
  return `<div class="card trade-filters"><div class="symbol-filters" aria-label="品种筛选">${['',...symbols].map(code=>`<button type="button" data-trade-symbol="${code}" aria-pressed="${state.tradeSymbol===code}">${code||'全部'}</button>`).join('')}</div>
- <details class="trade-advanced" ${state.tradeDirection||state.tradeResult||state.tradeSearch||state.tradeFrom||state.tradeTo?'open':''}><summary>方向、结果及更多筛选</summary><div class="filters"><label>方向<select id="trade-direction"><option value="">全部</option><option value="long" ${state.tradeDirection==='long'?'selected':''}>做多</option><option value="short" ${state.tradeDirection==='short'?'selected':''}>做空</option></select></label>
- <label>结果<select id="trade-result"><option value="">全部</option>${['盈利','亏损','保本'].map(x=>`<option ${state.tradeResult===x?'selected':''}>${x}</option>`).join('')}</select></label><label>搜索交易<input id="trade-search" type="search" placeholder="品种、复盘备注" value="${html(state.tradeSearch)}"></label></div><details class="trade-date-filter" ${state.tradeFrom||state.tradeTo?'open':''}><summary>日期筛选 · UTC+2</summary><div class="fields"><label>开始日期<input type="date" id="trade-from" value="${html(state.tradeFrom)}"></label><label>结束日期<input type="date" id="trade-to" value="${html(state.tradeTo)}"></label></div></details><button id="trade-reset" class="text-link">重置筛选</button></details></div>`;
+ <details class="trade-advanced" ${state.tradeDirection||state.tradeResult||state.tradeSearch||state.tradeFrom||state.tradeTo?'open':''}><summary>更多筛选</summary><div class="filters"><label>方向<select id="trade-direction"><option value="">全部</option><option value="long" ${state.tradeDirection==='long'?'selected':''}>做多</option><option value="short" ${state.tradeDirection==='short'?'selected':''}>做空</option></select></label>
+ <label>结果<select id="trade-result"><option value="">全部</option>${['盈利','亏损','保本'].map(x=>`<option ${state.tradeResult===x?'selected':''}>${x}</option>`).join('')}</select></label><label>搜索交易<input id="trade-search" type="search" placeholder="品种、入场原因、复盘反思" value="${html(state.tradeSearch)}"></label></div><details class="trade-date-filter" ${state.tradeFrom||state.tradeTo?'open':''}><summary>日期筛选 · UTC+2</summary><div class="fields"><label>开始日期<input type="date" id="trade-from" value="${html(state.tradeFrom)}"></label><label>结束日期<input type="date" id="trade-to" value="${html(state.tradeTo)}"></label></div></details><button id="trade-reset" class="text-link">重置筛选</button></details></div>`;
 }
 
 function render() {
@@ -317,21 +309,15 @@ function render() {
   const cycle = cycles.find(c => c.id === state.cycle);
   const active = cycles.find(c => c.status === 'active');
   const live = trades.filter(t => t.cycle_id === cycle?.id && !t.deleted_at);
-  const recycled = state.page === 'recycle';
   const flows = cash.filter(c => c.cycle_id === cycle?.id);
   // Compute expensive projections only for the visible page; no change to the source rows.
   const points = ['overview','funds'].includes(state.page)?curves(cycle?.initial_capital ?? account.initial_capital, live, flows):null;
   const metric = state.page==='overview'?tradeStatistics(live):null;
   const dashRows=state.page==='overview'?dashboardWindow(dashboardDays(cycle?.initial_capital??account.initial_capital,live,flows),state.dashboardRange):[];
-  const tabs = { overview: '首页', trades: '交易记录', analytics: '分析', calendar: '日历', library: '策略与标签', funds: '资金管理', reports: '数据中心', recycle: '回收站', settings: '设置' };
-  const navIcons={overview:'⌂',trades:'▤',analytics:'▥',calendar:'▦',library:'◇',funds:'◎',reports:'▧',recycle:'⌫',settings:'⚙'};
+  const tabs = { overview: '首页', trades: '交易记录', analytics: '分析', calendar: '日历', funds: '资金管理', reports: '数据中心', library: '策略与标签', settings: '设置' };
+  const navIcons={overview:'⌂',trades:'▤',analytics:'▥',calendar:'▦',library:'◇',funds:'◎',reports:'▧',settings:'⚙'};
   const corePages=['overview','trades','analytics','calendar'];
   const navButton=([id,label])=>`<button class="${corePages.includes(id)?'nav-core':'nav-extra'}" data-page="${id}" ${state.page===id?'aria-current="page"':''}><span class="nav-icon" aria-hidden="true">${navIcons[id]}</span><span>${label}</span></button>`;
-  const recycleRows=trades.filter(t=>t.deleted_at&&(state.recycleScope==='all'||t.cycle_id===state.recycleScope)&&(!state.recycleSymbol||t.symbol_code===state.recycleSymbol)&&[t.symbol_code,t.review_notes,t.entry_reason,t.exit_reason].some(v=>String(v??'').toLowerCase().includes(state.recycleSearch.trim().toLowerCase()))).sort((a,b)=>Date.parse(b.deleted_at)-Date.parse(a.deleted_at));
-  const cleanupJobs=state.workspace.cleanupJobs??[];
-  const cleanupLocked=t=>cleanupJobs.some(j=>j.trade_id===t.id&&j.state!=='completed');
-  const canRestore=t=>state.workspace.cleanupStatusKnown===true&&!cleanupLocked(t)&&cycles.some(c=>c.id===t.cycle_id&&c.status==='active');
-  state.recycleSelected=state.recycleSelected.filter(id=>recycleRows.some(t=>t.id===id&&canRestore(t)));
   const filtered=state.page==='trades'?[...live].sort((a,b)=>compareTrades(b,a)).filter(t=>(!state.tradeFrom||(tradeDay(t)&&tradeDay(t)>=state.tradeFrom))&&(!state.tradeTo||(tradeDay(t)&&tradeDay(t)<=state.tradeTo))&&(!state.tradeSymbol||t.symbol_code===state.tradeSymbol)&&(!state.tradeDirection||t.direction===state.tradeDirection)&&(!state.tradeResult||resultName(t.final_net_pnl)===state.tradeResult)&&(!state.tradeSearch||[t.symbol_code,t.review_notes,t.entry_reason,t.exit_reason].some(v=>String(v??'').toLowerCase().includes(state.tradeSearch.toLowerCase())))):[];
   const filteredStats=state.page==='trades'?tradeStatistics(filtered):null;
   const pageCount=Math.max(1,Math.ceil(filtered.length/state.tradePageSize));if(state.page==='trades')state.tradePage=Math.min(pageCount,state.tradePage);
@@ -346,14 +332,14 @@ function render() {
   const latestTrade = [...live].filter(t=>t.closed_at).sort((a,b)=>Date.parse(b.closed_at)-Date.parse(a.closed_at))[0];
   const month = state.month ?? (latestTrade ? tradeDay(latestTrade).slice(0, 7) : currentMonth);
   root.innerHTML = `<header class="top"><div class="top-inner">${brand}<div class="top-actions">
-    ${state.page==='settings'?'':pwaControls}<span class="sync-status ${entries.length?'sync-pending':''}" aria-live="polite">${entries.length?'待同步 '+entries.length+(entries.some(e=>e.attachmentOnly)?' 项':' 笔'):syncedAt?'已同步 · '+serverInput(syncedAt.toISOString()).slice(5).replace('T',' '):'云端已连接'}</span><button id="refresh">刷新</button><button id="signout">退出</button></div></div></header>
-    <div class="shell"><nav class="app-nav ${state.more?'more-open':''}" aria-label="页面">${Object.entries(tabs).filter(([id])=>corePages.includes(id)).map(navButton).join('')}<div class="nav-extra-menu">${Object.entries(tabs).filter(([id])=>!corePages.includes(id)).map(navButton).join('')}</div><button class="nav-more" id="more-nav" aria-expanded="${state.more}" ${!corePages.includes(state.page)?'data-active="true"':''}><span class="nav-icon" aria-hidden="true">•••</span><span>更多</span></button></nav>
+    <span class="sync-status ${entries.length?'sync-pending':''}" aria-live="polite">${entries.length?'待同步 '+entries.length+(entries.some(e=>e.attachmentOnly)?' 项':' 笔'):syncedAt?'已同步':'云端已连接'}</span><button id="refresh">刷新</button><button id="signout">退出</button></div></div></header>
+    <div class="shell"><nav class="app-nav ${state.more?'more-open':''}" aria-label="页面">${Object.entries(tabs).filter(([id])=>corePages.includes(id)).map(navButton).join('')}<div class="nav-extra-menu" id="nav-extra-menu">${Object.entries(tabs).filter(([id])=>!corePages.includes(id)).map(navButton).join('')}</div><button class="nav-more" id="more-nav" aria-controls="nav-extra-menu" aria-expanded="${state.more}" ${!corePages.includes(state.page)?'data-active="true"':''}><span class="nav-icon" aria-hidden="true">•••</span><span>更多</span></button></nav>
     <main class="page-${state.page}"><div class="heading"><div><p class="muted">${html(account.name)} · USD</p><h1>${tabs[state.page]}</h1></div>
     <div class="cycle-actions">
       ${cycles.length ? `<select id="cycle" aria-label="交易周期">${cycles.map(c =>
         `<option value="${html(c.id)}" ${c.id === cycle?.id ? 'selected' : ''}>${html(title(c))}${c.started_at?' · '+dateText(c.started_at).slice(0,10):''}${c.archived_at?' ~ '+dateText(c.archived_at).slice(0,10):''} · ${c.status === 'active' ? '进行中' : '已封存'}</option>`).join('')}</select>` : ''}
       ${!active && ['overview','trades','calendar','analytics'].includes(state.page) ? '<button id="new-cycle" class="primary">新建周期</button>' : ''}
-      ${cycle?.status === 'active' && ['overview','trades','calendar','analytics'].includes(state.page) ? '<button id="archive">封存</button>' : ''}
+
     </div></div><p role="status"></p>
     ${renderPending(entries)}
     ${state.page==='overview'?renderDashboard(cycle,account,live,flows,points,metric,dashRows):''}
@@ -364,9 +350,8 @@ function render() {
     state.page === 'calendar' ? renderCalendar(live, month, state.day, today) :
     state.page === 'reports' ? renderDataCenter(cycle,trades,cycles,entries) :
     state.page==='settings'?renderSettings(account,entries):
-    state.page==='recycle'?renderRecycle(recycleRows,cycles,trades.filter(t=>t.deleted_at).length,canRestore,cleanupJobs):
     state.page==='trades'?renderTradePage(pageTrades,selectedTrade,filtered.length,pageCount):''}
-    </main></div>${cycle?.status === 'active' && !recycled && ['overview', 'trades'].includes(state.page) ? '<button class="primary floating" id="new-trade" aria-label="新增交易 · 记一笔">＋ 新增交易</button>' : ''}`;
+    </main></div>${cycle?.status === 'active' && ['overview', 'trades'].includes(state.page) ? '<button class="primary floating" id="new-trade" aria-label="新增交易 · 记一笔">＋ 新增交易</button>' : ''}`;
   const bind = (selector, action) => {
     const node = root.querySelector(selector);
     if (node) node.onclick = action;
@@ -380,9 +365,7 @@ function render() {
   });
   root.querySelectorAll('[data-trade]').forEach(button => button.onclick = () => {
     const trade=trades.find(t=>t.id===button.dataset.trade);if(!trade)return;
-    if(recycled&&(!state.workspace.cleanupStatusKnown||cleanupLocked(trade))){notice(root.querySelector('main'),'该交易正在永久删除流程中，不可恢复或编辑。请查看删除任务。');return;}
-    if(recycled)tradeEditor(trade,true);
-    else if(state.page==='trades'&&matchMedia('(min-width:1150px)').matches){state.tradeSelected=trade.id;render();}
+    if(state.page==='trades'&&matchMedia('(min-width:1150px)').matches){state.tradeSelected=trade.id;render();}
     else tradeDetail(trade);
   });
   bind('#more-nav',()=>{state.more=!state.more;render();});
@@ -512,58 +495,6 @@ function render() {
     try{const waiting=await checkAppUpdate();notice(root.querySelector('main'),waiting?'发现更新，请点击「更新应用」。':'已请求检查更新，暂未发现待激活版本。');}
     catch(error){notice(root.querySelector('main'),error.message||'检查更新失败。',true);}
   });
-  for(const [id,key] of [['recycle-scope','recycleScope'],['recycle-symbol','recycleSymbol'],['recycle-search','recycleSearch']]){
-    const input=root.querySelector('#'+id);if(input)input.onchange=()=>{state[key]=input.value;state.recycleSelected=[];render();};
-  }
-  root.querySelectorAll('[data-recycle-check]').forEach(box=>box.onchange=()=>{
-    const selected=new Set(state.recycleSelected);if(box.checked)selected.add(box.value);else selected.delete(box.value);
-    state.recycleSelected=[...selected];render();
-  });
-  bind('#recycle-all',()=>{state.recycleSelected=recycleRows.filter(canRestore).map(t=>t.id);render();});
-  bind('#recycle-clear',()=>{state.recycleSelected=[];render();});
-  bind('#cleanup-refresh',()=>refresh().catch(workspaceError));
-  root.querySelectorAll('[data-delete-preview]').forEach(button=>button.onclick=async()=>{
-    const trade=recycleRows.find(t=>t.id===button.dataset.deletePreview);
-    const owner=state.user?.id;
-    if(!trade||!canRestore(trade)||offlineMode||!navigator.onLine){notice(root.querySelector('main'),'请联网后检查可删除的交易。',true);return;}
-    openEditor('永久删除检查','<p>正在检查所有权、版本与关联文件…</p>',null,null);
-    const sameDialog=()=>state.user?.id===owner&&dialog.open&&dialog.querySelector('#dialog-title')?.textContent==='永久删除检查';
-    try{
-      const plan=unwrap(await client.rpc('preview_trade_image_cleanup',{p_trade_id:trade.id,p_expected_version:trade.version}));
-      if(!sameDialog())return;
-      if(plan.trade_id!==trade.id||plan.version!==trade.version||plan.execute_enabled!==false)throw Error('检查结果不一致。');
-      const summary='<p class="negative">永久删除不可恢复。将影响交易、关联策略与错误标签、止损历史及交易截图，并使该周期旧报告失效。</p><p>关联截图：'+html(plan.linked_count)+'；文件：'+html(plan.object_count)+'；孤立文件：'+html(plan.orphan_count)+'；缺失：'+html(plan.missing_count)+'；阻止项：'+html(plan.blocked_count)+'。</p>';
-      const eligible=state.workspace.cleanupEnabled===true&&plan.blocked_count===0&&storeFor(owner).list().length===0;
-      if(!eligible){
-        openEditor('永久删除检查',summary+'<p>当前仅开放只读检查，永久删除尚未开放。没有启动清理任务，也没有删除任何数据。</p>',null,null);
-        return;
-      }
-      openEditor('永久删除检查',summary+'<p>确认其他设备没有待同步交易。提交后将锁定此交易，不能取消或恢复；后台完成后可重新生成该周期 PDF。已下载文件不会被远程擦除。</p><label>输入「永久删除」确认<input name="confirm_delete" autocomplete="off" required></label><label class="check"><input name="devices_synced" type="checkbox" required>我已确认其他设备的待同步交易已处理</label>','确认永久删除',async form=>{
-        if(form.get('confirm_delete')!=='永久删除'||!form.has('devices_synced'))throw Error('请完整输入永久删除并确认同步状态。');
-        await withAttachmentLock(owner,()=>reconcileAttachedTrades(storeFor(owner),attachmentStore(owner)));
-        if(state.user?.id!==owner||offlineMode||!navigator.onLine||storeFor(owner).list().length)throw Error('请联网并完成待同步交易后再操作。');
-        const result=await submitCleanup({trade,lock:()=>client.rpc('lock_my_trade_cleanup',{p_trade_id:trade.id,p_expected_version:trade.version,p_confirm:'PERMANENT_DELETE'}).then(unwrap),status:()=>client.rpc('my_trade_cleanup_status').then(unwrap)});
-        return result;
-      },undefined,undefined,undefined,result=>{
-        if(state.user?.id!==owner)return;
-        notice(root.querySelector('main'),result.state==='completed'?'数据库删除已完成；服务器仍会复查残留文件。':'删除任务已受理，尚未完成。请刷新删除任务查看结果。');
-      });
-    }catch(e){if(sameDialog())openEditor('永久删除检查','<p>检查暂不可用、记录版本已变化或周期已封存。请刷新后重试。没有删除数据。</p>',null,null);}
-  });
-  bind('#recycle-restore',()=>{
-    const rows=recycleRows.filter(t=>state.recycleSelected.includes(t.id)&&canRestore(t));
-    if(!rows.length)return;
-    openEditor('批量恢复交易','<p>恢复 '+rows.length+' 笔交易，并重新纳入所属周期统计。仅恢复当前仍允许修改的交易。逐笔执行，可能部分成功。</p>','确认恢复',async()=>{
-      let success=0;const errors=[];
-      const status=unwrap(await client.rpc('my_trade_cleanup_status'));
-      if(!Array.isArray(status?.jobs))throw Error('无法确认删除任务状态，未恢复任何交易。');
-      for(const trade of rows){try{if(status.jobs.some(j=>j.trade_id===trade.id))throw Error('永久删除任务已受理，不能恢复。');await writeTrade({deleted_at:null},trade);success++;}catch(e){errors.push(e.message||'恢复失败');}}
-      return {success,errors};
-    },undefined,undefined,undefined,result=>{
-      state.recycleSelected=[];render();
-      notice(root.querySelector('main'),'已恢复 '+result.success+' 笔'+(result.errors.length?'；失败 '+result.errors.length+' 笔：'+result.errors[0]:''),result.errors.length>0);
-    });
-  });
   bind('#retry-sync', () => refresh().catch(workspaceError));
   bind('#new-trade', () => tradeEditor());
   bind('#new-cycle', () => cycleEditor(cycles[0], account));
@@ -605,7 +536,6 @@ function render() {
         return unwrap(await client.rpc('archive_trading_cycle', { p_cycle_id: cycle.id }));
       });
   };
-  bind('#archive',archiveSelected);
   bindReports(cycle);
   bindPwaControls(installInstructions);
   const charts=[['#chart','equity','#f4b83f'],['#pnl-chart','pnl','#22c55e']];
@@ -649,9 +579,9 @@ function renderDashboard(cycle,account,live,flows,points,metric,rows){
  ${rows.length?'<canvas id="chart" role="img" aria-label="资金曲线图，点击日期查看交易"></canvas>':'<div class="empty">暂无交易或资金流水</div>'}
  ${rows.length?`<label class="chart-day-label">查看当日交易<select id="dashboard-day"><option value="">选择日期</option>${rows.map(r=>`<option value="${r.day}" ${selected?.day===r.day?'selected':''}>${r.day} · ${r.trades.length}笔</option>`).join('')}</select></label>`:''}
  ${undated.length?'<p class="muted chart-note">'+undated.length+' 笔未填平仓时间，净盈亏 '+money(tradeStatistics(undated).net)+'。计入总统计与当前权益，不计入日期曲线；曲线期末可能与当前权益不同。</p>':''}</section>
- ${selected?`<section class="card"><div class="section-head"><h2>${selected.day} 当日交易</h2><span class="muted">${selected.trades.length} 笔</span></div>${renderTable(selected.trades,false,'当天没有交易（仅资金流水）')}</section>`:''}
+ ${selected?`<section class="card"><div class="section-head"><h2>${selected.day} 当日交易</h2><span class="muted">${selected.trades.length} 笔</span></div>${renderTable(selected.trades,'当天没有交易（仅资金流水）')}</section>`:''}
  </div><aside class="dashboard-side">${renderDistribution(live)}${renderSymbolBreakdown(live)}</aside></div>
- <div class="dashboard-bottom"><section class="card recent-trades"><div class="section-head"><h2>最近交易</h2><button class="text-link" data-page="trades">查看全部 →</button></div>${renderTable(latest,false)}</section>
+ <div class="dashboard-bottom"><section class="card recent-trades"><div class="section-head"><h2>最近交易</h2><button class="text-link" data-page="trades">查看全部 →</button></div>${renderTable(latest)}</section>
  <section class="card key-stats"><div class="section-head"><h2>关键统计</h2></div><ul class="catalog"><li><span>平均每笔盈亏</span><strong class="${pnlTone(metric.expectancy)}">${optionalMoney(metric.expectancy)}</strong></li><li><span>平均盈利交易</span><strong class="positive">${optionalMoney(metric.averageWin)}</strong></li><li><span>平均亏损交易</span><strong class="negative">${metric.averageLoss==null?'—':money(-metric.averageLoss)}</strong></li><li><span>平均 R</span><strong>${metric.meanR?.toFixed(2)??'—'}</strong></li><li><span>盈亏比</span><strong>${metric.payoffRatio==null?'—':metric.payoffRatio.toFixed(2)+':1'}</strong></li><li><span>有效 R 样本</span><strong>${chronological.rCount} / ${live.length}</strong></li><li><span>最大回撤比例（候选口径）</span><strong>${percentText(chronological.maxDrawdownRate)}</strong></li></ul><p class="muted chart-note">${chronological.percentReason?html(chronologyReason(chronological.percentReason))+'，不计算比例。':'初始资金＋累计净盈亏，不含资金流水；按逐笔历史峰值计算。'}</p></section></div>`;
 }
 function sparkline(values){
@@ -722,7 +652,7 @@ function renderAnalytics(trades,strategies,tags,equityCycles,equityCycle,equityR
  const hold=b.duration==null?'—':b.duration>=86400000?(b.duration/86400000).toFixed(2)+' 天':(b.duration/3600000).toFixed(2)+' 小时';
  const directionRows=['long','short'].map(dir=>{const set=trades.filter(t=>t.direction===dir),s=tradeStatistics(set);return '<li><span>'+(dir==='long'?'做多':'做空')+' · '+set.length+' 笔 · 胜率 '+rateText(s.winRate)+'</span><strong class="'+pnlTone(s.net)+'">'+money(s.net)+'</strong></li>';}).join('');
  return filters+nav+'<div id="analysis-overview">'+cardMetrics+extra+'<section class="card analysis-trend"><div class="section-head"><h2>净盈亏走势</h2>'+period+'</div><p class="muted chart-note">'+summary.wins+' 盈 · '+summary.losses+' 亏 · '+summary.breakeven+' 保本 · 最近最多 30 组（周一为周起点）'+(missing?' · '+missing+' 笔无平仓时间仅计入汇总':'')+'</p><div class="analysis-legend"><span class="legend-blue">盈利组</span><span class="legend-red">亏损组</span><span class="legend-gray">保本组</span><span class="legend-gold">累计净盈亏</span></div>'+trendSvg(groups,'cumulative',{bars:true,label:'分组净盈亏与累计净盈亏'})+groupSelector+'</section>'+
- (rows?'<section id="analysis-group-detail" class="card"><h2>'+html(rows.key)+' 对应交易 · '+rows.count+' 笔</h2>'+renderTable(rows.trades,false)+'</section>':'')+
+ (rows?'<section id="analysis-group-detail" class="card"><h2>'+html(rows.key)+' 对应交易 · '+rows.count+' 笔</h2>'+renderTable(rows.trades)+'</section>':'')+
  '<div class="analysis-curve-grid"><section class="card"><h2>资金变化曲线</h2><p class="muted chart-note">按真实日期绘制周期资金：有平仓时间的交易及资金流水；不按品种／方向／策略过滤，不拼接不同周期本金。</p>'+(equityUndated.length?'<p class="muted chart-note">'+equityUndated.length+' 笔无平仓时间（净盈亏 '+money(tradeStatistics(equityUndated).net)+'）未纳入日期曲线，仍计入实际权益。</p>':'')+equityPicker+trendSvg(equityRows.slice(-90),'equity',{label:'实际资金变化曲线'})+'</section><section class="card"><h2>回撤曲线</h2><p class="muted chart-note">筛选交易累计净盈亏至历史峰值的回撤，各组期末值；不含存取款，缺平仓时间只计入原记录顺序估算；新顺序指标在时间不完整或同一时刻无法排序时不计算。</p>'+trendSvg(groups,'drawdown',{label:'分组期末回撤曲线'})+'</section></div></div>'+
  '<div class="analysis-details"><div id="analysis-symbols">'+renderDistribution(trades)+renderSymbolBreakdown(trades)+'</div><div id="analysis-strategies-section">'+rank+renderStrategyBreakdown(trades,strategies)+'</div></div>'+
  '<section id="analysis-behavior" class="card"><h2>交易行为分析</h2>'+metricCards([['平均持仓时间',hold,'','◷'],['最佳交易',signed(b.best),pnlTone(b.best),'★'],['最差交易',signed(b.worst),pnlTone(b.worst),'!']],'behavior-kpis')+'<p class="muted chart-note">持仓时间仅统计有效开平仓时间：'+b.durationCount+' 笔。</p><h3>多空表现</h3><ul class="catalog">'+directionRows+'</ul></section>'+streakCard+renderReviewBreakdown(trades,tags);
@@ -797,7 +727,7 @@ function renderCalendar(trades,month,chosen,today){
  const summary=annual?calendarMetrics(yearRows,yearStats,yearData.reduce((n,m)=>n+m.profitDays,0),yearData.reduce((n,m)=>n+m.lossDays,0),yearData.reduce((n,m)=>n+m.flatDays,0),'本年'):calendarMetrics(data.rows,data.stats,data.profitDays,data.lossDays,data.flatDays,'本月');
  const detail=chosen&&!annual?'<section class="card calendar-detail" id="calendar-day-detail"><div class="section-head"><h2>'+html(chosen)+' 当日交易</h2><span class="muted">'+selected.length+' 笔</span></div>'+
  (selected.length?metricCards([['当天净盈亏',money(tradeStatistics(selected).net),pnlTone(tradeStatistics(selected).net)],['胜率',rateText(tradeStatistics(selected).winRate)],['PF',pfText(tradeStatistics(selected).profitFactor)]],'daily-metrics'):'')+
- renderTable(selected,false,'当天没有交易')+'</section>':'';
+ renderTable(selected,'当天没有交易')+'</section>':'';
  return '<div class="calendar-layout"><section class="card calendar-main">'+controls+'<p class="muted chart-note">当前所选交易周期 · MT5 UTC+2 · 按平仓日归属</p>'+summary+legend+(annual?yearGrid:monthGrid)+
  '<p class="muted chart-note">'+(annual?'点击月份进入月历。':'点击日期查看完整交易；色深按本月最大绝对净盈亏归一。')+(missing?' · '+missing+' 笔无平仓时间，仅计入其他汇总。':'')+'</p></section>'+detail+'</div>';
 }
@@ -811,27 +741,17 @@ function renderSettings(account,entries){
  return '<div class="settings-grid"><section class="card settings-section"><h2>账户设置</h2>'+settingsRow('登录邮箱',state.user.email??'—','<button id="settings-email">修改邮箱</button>')+settingsRow('交易账户',account.name)+settingsRow('账户默认初始资金',money(account.initial_capital)+' · USD',link('funds','资金管理'))+'</section>'+
  '<section class="card settings-section"><h2>显示设置</h2>'+settingsRow('主题','深色 · 固定')+settingsRow('语言','简体中文 · 固定')+settingsRow('结算货币','USD · 固定')+'</section>'+
  '<section class="card settings-section"><h2>交易设置</h2>'+settingsRow('交易品种','XAUUSD / BTCUSD / ETHUSD')+settingsRow('交易时间','MT5 UTC+2 · 固定')+settingsRow('交易周期','不限笔数 · 手动封存',link('funds','管理周期'))+'</section>'+
- '<section class="card settings-section"><h2>数据管理</h2>'+settingsRow('云端同步',sync,'<button id="settings-refresh">刷新同步</button>')+settingsRow('本地已同步快照','手动清理；不删除待同步交易或应用文件','<button id="settings-clear-cache" '+(entries.length?'disabled':'')+'>清理缓存</button>')+settingsRow('交易回收站','已删除交易可在未封存周期恢复',link('recycle','查看'))+settingsRow('PDF 交易报告','仅保留 PDF',link('reports','数据中心'))+'</section>'+
+ '<section class="card settings-section"><h2>数据管理</h2>'+settingsRow('云端同步',sync,'<button id="settings-refresh">刷新同步</button>')+settingsRow('本地已同步快照','手动清理；不删除待同步交易或应用文件','<button id="settings-clear-cache" '+(entries.length?'disabled':'')+'>清理缓存</button>')+settingsRow('PDF 交易报告','仅保留 PDF',link('reports','数据中心'))+'</section>'+
  '<section class="card settings-section"><h2>安全设置</h2>'+settingsRow('可选安全邮件','偏好存储；邮件发送尚未接入','<button id="settings-security-mail">管理偏好</button>')+settingsRow('密码管理','通过验证邮件重置','<button id="settings-password">重置密码</button>')+settingsRow('登录会话','仅显示本账户的登录会话','<button id="settings-sessions">查看会话</button>')+settingsRow('其他设备','撤销其他会话刷新令牌，保留本设备','<button id="settings-other-sessions">退出其他设备</button>')+settingsRow('当前设备','退出仅结束本设备会话，不影响其他设备','<button id="settings-signout">退出登录</button>')+'</section>'+
  '<section class="card settings-section"><h2>应用信息</h2>'+settingsRow('应用版本','TradeGo 2.0')+settingsRow('构建编号',buildLabel)+settingsRow('应用更新','保留待同步交易，不需要清除浏览器数据','<button id="settings-update">检查更新</button>')+settingsRow('安装方式','浏览器菜单添加至主屏幕；支持时可直接安装')+'<div class="settings-install">'+pwaControls+'</div></section></div>';
 }
-function renderRecycle(rows,cycles,total,canRestore,cleanupJobs=[]){
- const selected=new Set(state.recycleSelected),available=rows.filter(canRestore);
- const filters='<section class="card recycle-filters"><div class="section-head"><h2>已删除交易</h2><span class="muted">共 '+total+' 笔</span></div><p class="muted chart-note">删除不计入统计；恢复后重新纳入所属周期。已封存周期仅可查看。</p><div class="filters"><label>周期<select id="recycle-scope"><option value="all">全部周期</option>'+cycles.map(c=>'<option value="'+html(c.id)+'" '+(state.recycleScope===c.id?'selected':'')+'>'+html(title(c))+'</option>').join('')+'</select></label><label>品种<select id="recycle-symbol"><option value="">全部品种</option>'+symbols.map(s=>'<option '+(state.recycleSymbol===s?'selected':'')+'>'+s+'</option>').join('')+'</select></label><label>搜索<input id="recycle-search" type="search" value="'+html(state.recycleSearch)+'" placeholder="品种或备注"></label></div>'+
- '<div class="recycle-actions"><button id="recycle-all" '+(!available.length?'disabled':'')+'>选择可恢复项</button><button id="recycle-clear" '+(!selected.size?'disabled':'')+'>取消选择</button><button id="recycle-restore" class="primary" '+(!selected.size?'disabled':'')+'>恢复所选 ('+selected.size+')</button></div></section>';
- const statusKnown=state.workspace.cleanupStatusKnown===true;
- const jobs='<section class="card"><div class="section-head"><h2>永久删除任务</h2><button id="cleanup-refresh">刷新任务状态</button></div><p class="muted chart-note">'+(!statusKnown?'无法确认服务器删除状态，已暂停恢复及永久删除操作，请刷新。':state.workspace.cleanupEnabled?'提交后不可撤销；以服务器状态为准。':'永久删除执行入口未开启。')+'</p>'+(cleanupJobs.length?'<ul class="catalog">'+cleanupJobs.map(j=>'<li><div><strong>'+html(cleanupStatusText(j))+'</strong><p class="muted">交易 '+html(String(j.trade_id).slice(0,8))+' · 尝试 '+html(j.attempts)+' 次 · '+dateText(j.created_at)+'</p></div></li>').join('')+'</ul>':'<p class="muted">暂无已查询的删除任务；状态不可用不代表没有任务。</p>')+'</section>';
- const items=rows.map(t=>{const active=canRestore(t),cycle=cycles.find(c=>c.id===t.cycle_id),locked=cleanupJobs.find(j=>j.trade_id===t.id&&j.state!=='completed');
- return '<article class="card recycle-item"><div class="section-head"><label class="check recycle-check"><input type="checkbox" data-recycle-check value="'+html(t.id)+'" '+(selected.has(t.id)?'checked':'')+' '+(!active?'disabled':'')+'><span class="symbol-icon symbol-'+html(t.symbol_code)+'">'+symbolMark(t.symbol_code)+'</span><strong>'+html(t.symbol_code)+'</strong></label><strong class="'+pnlTone(t.final_net_pnl)+'">'+money(t.final_net_pnl)+'</strong></div><div class="recycle-meta"><span>'+html(cycle?title(cycle):'未知周期')+' · '+(locked?cleanupStatusText(locked):(active?'可恢复':!statusKnown?'状态未确认 · 只读':'已封存 · 只读'))+'</span><span>'+(t.direction==='long'?'做多':'做空')+'</span></div><p class="muted">平仓 '+dateText(t.closed_at)+'<br>删除 '+dateText(t.deleted_at)+' · UTC+2</p>'+(t.review_notes?'<p class="library-description">'+html(t.review_notes)+'</p>':'')+(locked?'':'<button data-trade="'+html(t.id)+'" class="row-action">'+(active?'查看及恢复':'查看')+'</button>')+(active?'<button type="button" data-delete-preview="'+html(t.id)+'" class="row-action danger">永久删除检查</button>':'')+'</article>';}).join('');
- return jobs+filters+(rows.length?'<div class="recycle-grid">'+items+'</div>':'<section class="card empty">没有符合条件的已删除交易</section>');
-}
 function renderDataCenter(cycle,trades,cycles,entries){
  const live=trades.filter(t=>!t.deleted_at);
- return '<section class="card data-hero"><div class="section-head"><h2>云端数据概览</h2><span class="library-status active-status">私有账户</span></div>'+metricCards([['正式交易',live.length],['交易周期',cycles.length],['待同步',entries.length,entries.length?'negative':'']],'data-metrics')+'<p class="muted chart-note">Supabase 云同步 · PDF 文件私有存储。不同周期的报告独立保存；本周期重新生成覆盖最新版。</p><div class="data-links"><button data-page="recycle">交易回收站 ›</button><button data-page="settings">同步与账户设置 ›</button></div></section>'+renderReports(cycle);
+ return '<section class="card data-hero"><div class="section-head"><h2>云端数据概览</h2><span class="library-status active-status">私有账户</span></div>'+metricCards([['正式交易',live.length],['交易周期',cycles.length],['待同步',entries.length,entries.length?'negative':'']],'data-metrics')+'<p class="muted chart-note">Supabase 云同步 · PDF 文件私有存储。不同周期的报告独立保存；本周期重新生成覆盖最新版。</p><div class="data-links"><button data-page="settings">同步与账户设置 ›</button></div></section>'+renderReports(cycle);
 }
 function renderReports(cycle) {
   return `<section class="card report-card"><div class="section-head"><h2>PDF 交易报告</h2><span class="library-status">PDF · USD</span></div>
-    <p class="muted chart-note">完整统计、真实盈亏曲线、交易明细及复盘，支持选择截图。</p><form id="report-form"><div class="report-layout"><div class="report-options"><div class="fields">
+    <p class="muted chart-note">包含交易统计、资金曲线和交易明细。</p><form id="report-form"><div class="report-layout"><div class="report-options"><div class="fields">
       <label>范围<select name="scope">
         ${cycle ? '<option value="cycle">当前周期</option>' : ''}
         <option value="all">全部周期</option><option value="date">自定义日期</option></select></label>
@@ -840,10 +760,7 @@ function renderReports(cycle) {
       <label>开始日期 · UTC+2<input name="start" type="date" disabled required></label>
       <label>结束日期 · UTC+2<input name="end" type="date" disabled required></label>
     </div>
-    <fieldset id="report-images"><legend>PDF 包含的截图</legend><div class="tag-options">
-      ${Object.entries(stages).map(([id,label]) => `<label class="check"><input type="checkbox" name="stages"
-        value="${id}" ${['entry','exit'].includes(id) ? 'checked' : ''}>${label}</label>`).join('')}
-    </div></fieldset></div><aside class="report-controls"><h3>生成报告</h3><p class="muted chart-note">当前周期保存云端最新版本；全部周期和日期范围仅下载。</p>
+    <label class="check" id="report-images"><input type="checkbox" name="include_images" checked>包含交易截图</label></div><aside class="report-controls"><h3>生成报告</h3><p class="muted chart-note">当前周期保存云端最新版本；全部周期和日期范围仅下载。</p>
     <p role="status"></p><div class="cycle-actions report-buttons">
       <button type="submit" class="primary">生成并下载</button>
       ${cycle ? '<button type="button" id="latest-report">下载本周期最新 PDF</button><button type="button" id="load-report">载入云端最新 PDF</button>' : ''}</div></aside></div>
@@ -905,7 +822,7 @@ function bindReports(cycle) {
       const trades = reportTrades(workspace, scope, cycle?.id, start, end);
       if (!trades.length) throw new Error('该范围没有可导出的交易。');
       const rows = exportRows(trades, workspace);
-      const selectedStages=values.getAll('stages');
+      const selectedStages=values.has('include_images') ? Object.keys(stages) : [];
       const details=await readReportDetails(trades,selectedStages,workspace);
       if(!stillHere())return;
       await verifyReportSnapshot(workspace,trades,selectedStages,details);
@@ -1105,17 +1022,13 @@ function bindTradeTags(details, trade, active) {
 function bindTradeImages(details, trade, active, userId) {
   const container = details.querySelector('.images');
   container.innerHTML = `
-    ${active ? `<div class="fields"><label>截图分类<select name="image_stage">${Object.entries(stages)
-      .map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}</select></label>
-      <label>选择截图<input name="image_files" type="file" accept="image/jpeg,image/png,image/webp" multiple></label></div>
-      <button type="button" data-upload>上传截图</button>` : ''}
-    <label>筛选分类<select data-filter><option value="">全部</option>${Object.entries(stages)
-      .map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}</select></label>
+    ${active ? `<div class="image-upload">
+      <label>选择截图<input name="image_files" type="file" accept="image/jpeg,image/png,image/webp" multiple></label>
+      <button type="button" data-upload>上传截图</button></div>` : ''}
     <div class="image-grid"></div><div class="image-controls">
       <button type="button" data-prev>上一页</button><span data-count></span>
       <button type="button" data-next>下一页</button><button type="button" data-refresh>刷新预览</button></div>`;
   const grid = container.querySelector('.image-grid');
-  const filter = container.querySelector('[data-filter]');
   const previous = container.querySelector('[data-prev]');
   const next = container.querySelector('[data-next]');
   const fileInput = container.querySelector('[name=image_files]');
@@ -1127,13 +1040,12 @@ function bindTradeImages(details, trade, active, userId) {
 
   async function renderPage() {
     const version = ++renderVersion;
-    const visible = images.filter(image => !filter.value || imageStage(image) === filter.value);
-    const pages = Math.max(1, Math.ceil(visible.length / pageSize));
+    const pages = Math.max(1, Math.ceil(images.length / pageSize));
     page = Math.min(page, pages - 1);
-    const current = visible.slice(page * pageSize, (page + 1) * pageSize);
+    const current = images.slice(page * pageSize, (page + 1) * pageSize);
     previous.disabled = page === 0;
     next.disabled = page >= pages - 1;
-    container.querySelector('[data-count]').textContent = visible.length + ' 张 · ' + (page + 1) + '/' + pages;
+    container.querySelector('[data-count]').textContent = images.length + ' 张 · ' + (page + 1) + '/' + pages;
     grid.textContent = current.length ? '正在加载预览…' : '没有截图';
     const urls = await signImages(current);
     if (version !== renderVersion || !details.isConnected) return;
@@ -1142,7 +1054,7 @@ function bindTradeImages(details, trade, active, userId) {
       const url = urls.get(image.storage_path);
       return `<figure>${url ? `<a href="${html(url)}" target="_blank" rel="noopener noreferrer">
         <img src="${html(url)}" alt="${html(label)}" loading="lazy"></a>` : '<div class="muted">预览不可用</div>'}
-        <figcaption><span>${stages[imageStage(image)]}</span>${html(label)}</figcaption></figure>`;
+        <figcaption>${html(label)}</figcaption></figure>`;
     }).join('') : '没有截图';
   }
 
@@ -1157,9 +1069,9 @@ function bindTradeImages(details, trade, active, userId) {
   };
   previous.onclick = () => { page--; renderPage().catch(report); };
   next.onclick = () => { page++; renderPage().catch(report); };
-  filter.onchange = () => { page = 0; if (images) renderPage().catch(report); };
   container.querySelector('[data-refresh]').onclick = () => loadImages().catch(report);
   previous.disabled = next.disabled = true;
+  if (details.open) loadImages().catch(report);
   if (!upload) return;
 
   upload.onclick = async () => {
@@ -1167,12 +1079,11 @@ function bindTradeImages(details, trade, active, userId) {
     if(!files.length){notice(details,'请先选择截图。',true);return;}
     if(state.user?.id!==userId){notice(details,'请重新登录原账户。',true);return;}
     upload.disabled=fileInput.disabled=true;
-    const stage=container.querySelector('[name=image_stage]').value;
     const id=crypto.randomUUID();
     let committed=false;
     try{
       files.forEach(validateImage);
-      const items=files.map(file=>({id:crypto.randomUUID(),stage,file}));
+      const items=files.map(file=>({id:crypto.randomUUID(),stage:'other',file}));
       await withAttachmentLock(userId,()=>persistImageAddition(storeFor(userId),attachmentStore(userId),trade,items,id));
       committed=true;
       fileInput.value='';
@@ -1286,9 +1197,9 @@ function installInstructions() {
   openEditor('安装 TradeGo', '<p>在 Safari 点分享，再点「添加到主屏幕」。</p>');
 }
 
-function openEditor(heading, body, actionLabel, action, secondary, secondaryLabel = '移入回收站', secondaryDescription = '这笔交易将从统计中移除，可以在回收站恢复。', afterSave, refreshAfterSave=true) {
+function openEditor(heading, body, actionLabel, action, secondary, secondaryLabel, secondaryDescription, afterSave, refreshAfterSave=true) {
   newImages?.dispose();newImages=null;
-  dialog.classList.remove('trade-sheet','detail-sheet');
+  dialog.classList.remove('trade-sheet','trade-editor','detail-sheet');
   dialog.innerHTML = `<form><div class="section-head"><h2 id="dialog-title">${heading}</h2>
     <button type="button" id="close-dialog" aria-label="关闭">×</button></div>
     ${body}<p role="status"></p><div class="dialog-actions">
@@ -1311,6 +1222,7 @@ function openEditor(heading, body, actionLabel, action, secondary, secondaryLabe
     openEditor(secondaryLabel, '<p>' + secondaryDescription + '</p>', '确认', secondary);
   };
   if (!dialog.open) dialog.showModal();
+  dialog.scrollTop = 0;
 }
 
 function cycleEditor(previous, account) {
@@ -1383,26 +1295,42 @@ function bindStopHistory(details,trade,active) {
   }
 }
 function displayFields(rows){return '<dl class="detail-fields">'+rows.map(([label,value])=>`<div><dt>${html(label)}</dt><dd>${html(value??'—')}</dd></div>`).join('')+'</dl>';}
+function priceMovementFields(trade) {
+  const result = tradePriceMovement(trade);
+  return result ? [['开平仓价差（按方向）',result.difference],['MT5 点数',result.points]] : [];
+}
 function tradeSummary(trade){
- const active=state.workspace.cycles.some(c=>c.id===trade.cycle_id&&c.status==='active');
- const names=state.workspace.strategies.filter(s=>strategyIdsOf(trade).includes(s.id)).map(s=>s.name).join('、');
- return `<div class="trade-summary"><div class="section-head"><strong><span class="symbol-icon symbol-${html(trade.symbol_code)}">${symbolMark(trade.symbol_code)}</span> ${html(trade.symbol_code)}</strong><span class="pill ${pnlTone(trade.final_net_pnl)}">${resultName(trade.final_net_pnl)}</span></div><div class="detail-pnl ${pnlTone(trade.final_net_pnl)}">${money(trade.final_net_pnl)} <small>USD</small></div>
- ${displayFields([['方向',trade.direction==='long'?'做多':'做空'],['R 值',trade.r_multiple==null?'—':Number(trade.r_multiple).toFixed(2)],['复盘状态',reviewStatusLabel(trade.review_status)],['周期状态',active?'进行中':'已封存 · 只读'],['开仓时间 · UTC+2',dateText(trade.opened_at)],['平仓时间 · UTC+2',dateText(trade.closed_at)],['开仓价',trade.open_price],['平仓价',trade.close_price],['仓位',trade.quantity==null?'—':trade.quantity+' '+(trade.quantity_unit??'')],['策略',names||'未分类']])}</div>`;
+  const movement = priceMovementFields(trade);
+  return `<div class="trade-summary">
+    <div class="section-head"><strong><span class="symbol-icon symbol-${html(trade.symbol_code)}">${symbolMark(trade.symbol_code)}</span>${html(trade.symbol_code)}</strong>
+    <span class="pill ${trade.direction==='long'?'positive':'negative'}">${trade.direction==='long'?'做多':'做空'}</span></div>
+    <div class="detail-pnl ${pnlTone(trade.final_net_pnl)}">${money(trade.final_net_pnl)} <small>USD</small></div>
+    ${displayFields([['开仓时间 · UTC+2',dateText(trade.opened_at)],['平仓时间 · UTC+2',dateText(trade.closed_at)],['开仓价',trade.open_price],['平仓价',trade.close_price],
+      ...movement,['仓位',trade.quantity==null?'—':trade.quantity+' '+(trade.quantity_unit??'')],['R 值',trade.r_multiple==null?'—':Number(trade.r_multiple).toFixed(2)]])}
+  </div>`;
+}
+function tradeNotes(trade, editable = false){
+  return `<section class="journal-notes" aria-label="交易笔记">${journalNoteFields.map(([key,label,limit])=>editable
+    ? `<label>${label}<textarea name="${key}" maxlength="${limit}" rows="3" placeholder="${key==='entry_reason'?'当时为什么入场？':'这笔交易做对了什么，下次可以怎样改进？'}">${html(trade?.[key])}</textarea></label>`
+    : `<div><h3>${label}</h3><p class="${trade[key]?'':'muted'}">${html(trade[key]||'未填写')}</p></div>`).join('')}</section>`;
 }
 function renderTradePage(rows,selected,total,pages){
- return `<div class="trades-layout"><section class="card trades-list"><div class="section-head"><h2>全部交易</h2><span class="muted">${total} 笔</span></div>${renderTable(rows,false,'没有符合筛选的交易',true)}
- <div class="trade-pagination"><span class="muted">共 ${total} 条记录</span><button id="trade-prev" ${state.tradePage===1?'disabled':''}>‹</button><span>${state.tradePage} / ${pages}</span><button id="trade-next" ${state.tradePage>=pages?'disabled':''}>›</button><select id="trade-page-size" aria-label="每页笔数">${[10,20,50].map(n=>`<option value="${n}" ${state.tradePageSize===n?'selected':''}>每页 ${n}</option>`).join('')}</select></div></section>
+ return `<div class="trades-layout"><section class="card trades-list"><div class="section-head"><h2>交易列表</h2><span class="muted">${total} 笔</span></div>${renderTable(rows,'没有符合筛选的交易',true)}
+ <div class="trade-pagination"><button id="trade-prev" aria-label="上一页" ${state.tradePage===1?'disabled':''}>‹</button><span>${state.tradePage} / ${pages}</span><button id="trade-next" aria-label="下一页" ${state.tradePage>=pages?'disabled':''}>›</button><select id="trade-page-size" aria-label="每页笔数">${[10,20,50].map(n=>`<option value="${n}" ${state.tradePageSize===n?'selected':''}>每页 ${n}</option>`).join('')}</select></div></section>
  <aside class="card trade-side"><div class="section-head"><h2>交易详情</h2></div>${selected?tradeSummary(selected)+`<p class="detail-note">${html(selected.review_notes||selected.entry_reason||'暂无备注')}</p><button id="side-detail" class="primary">打开完整详情</button>`:'<p class="muted">请选择交易</p>'}</aside></div>`;
 }
 function tradeDetail(trade){
  const active=state.workspace.cycles.some(c=>c.id===trade.cycle_id&&c.status==='active');
- const discipline=disciplineFields.map(([key,label])=>[label,trade[key]===true?'是':trade[key]===false?'否':'未记录']);
- const readOnly=`<div class="detail-actions detail-top-actions">${active?'<button type="button" id="edit-trade" class="primary">编辑交易</button><button type="button" id="again-trade">再记一笔</button>':'<span class="muted">已封存 · 只读</span>'}</div><section class="editor-section">${tradeSummary(trade)}</section><section class="editor-section"><h3>风险与止损</h3>${displayFields([['初始风险（USD）',trade.initial_risk_amount==null?'—':money(trade.initial_risk_amount)],['初始风险比例',trade.initial_risk_pct==null?'—':trade.initial_risk_pct+'%'],['初始止损价',trade.initial_stop_price],['最终止损价',trade.final_stop_price],['计划盈亏比',trade.planned_rr]])}</section>
- <section class="editor-section"><h3>交易计划与复盘</h3>${displayFields(reviewTextFields.map(([key,label])=>[label,trade[key]]))}</section><section class="editor-section"><h3>交易纪律</h3>${displayFields(discipline)}</section>
+ const readOnly=`<section class="editor-section">${tradeSummary(trade)}</section>
+ <div class="detail-actions detail-top-actions">${active?'<button type="button" id="edit-trade" class="primary">编辑交易</button><button type="button" id="again-trade">再记一笔</button>':'<span class="muted">已封存 · 只读</span>'}</div>
+ <details><summary>风险与止损</summary>${displayFields([['初始风险（USD）',trade.initial_risk_amount==null?'—':money(trade.initial_risk_amount)],['初始风险比例',trade.initial_risk_pct==null?'—':trade.initial_risk_pct+'%'],['初始止损价',trade.initial_stop_price],['最终止损价',trade.final_stop_price],['计划盈亏比',trade.planned_rr]])}</details>
  <details id="trade-stops"><summary>移动止损历史</summary><div class="stop-list"></div>${active?`<div class="stop-editor"><label>移动后止损价格<input type="number" step="any" data-stop-price></label><label>移动时间 · UTC+2<input type="datetime-local" data-stop-time></label><label>移动原因（选填）<textarea maxlength="500" data-stop-note rows="2"></textarea></label><button type="button" data-stop-save>新增止损记录</button><button type="button" data-stop-cancel>清空输入</button></div>`:''}<p role="status"></p></details>
- <details id="trade-tags"><summary>错误标签</summary><div class="tag-links"></div><p role="status"></p></details><details id="trade-images"><summary>交易截图</summary><div class="images"></div><p role="status"></p></details>
+ <details id="trade-tags"><summary>错误标签</summary><div class="tag-links"></div><p role="status"></p></details>
+ <details id="trade-images"><summary>交易截图</summary><div class="images"></div><p role="status"></p></details>
+ ${tradeNotes(trade)}
  `;
- openEditor('交易详情',readOnly,null,null,active?()=>writeTrade({deleted_at:new Date().toISOString()},trade):undefined);
+ openEditor('交易详情',readOnly,null,null,active?()=>writeTrade({deleted_at:new Date().toISOString()},trade):undefined,
+   '删除交易','这笔交易将从列表和统计中移除，应用内无法恢复。');
  dialog.classList.add('trade-sheet','detail-sheet');
  dialog.querySelector('#edit-trade')?.addEventListener('click',()=>tradeEditor(trade));
  dialog.querySelector('#again-trade')?.addEventListener('click',()=>{state.cycle=trade.cycle_id;tradeEditor();});
@@ -1410,57 +1338,37 @@ function tradeDetail(trade){
  bindTradeTags(dialog.querySelector('#trade-tags'),trade,active);
  bindTradeImages(dialog.querySelector('#trade-images'),trade,active,state.user.id);
 }
-function tradeEditor(trade, recycled = false) {
+function tradeEditor(trade) {
   const workspace = state.workspace;
-  const owner=state.user.id;
+  const owner = state.user.id;
   const cycleId = trade?.cycle_id ?? state.cycle;
   const active = workspace.cycles.some(c => c.id === cycleId && c.status === 'active');
-  if (recycled) {
-    openEditor('恢复交易', `<p>${html(trade.symbol_code)} · ${money(trade.final_net_pnl)}</p>
-      <p>${active ? '恢复后，交易会重新计入本期统计。' : '该周期已封存，交易已锁定。'}</p>${trade.review_notes?`<p>${html(trade.review_notes)}</p>`:''}${tradeSummary(trade)}`,
-      '恢复交易', active&&workspace.cleanupStatusKnown===true ? async()=>{
-        const status=unwrap(await client.rpc('my_trade_cleanup_status'));
-        if(!Array.isArray(status?.jobs)||status.jobs.some(j=>j.trade_id===trade.id))throw Error('删除任务状态未确认或已经受理，不能恢复。请刷新。');
-        return writeTrade({deleted_at:null},trade);
-      } : null);
-    return;
-  }
-  const selectedStrategies = new Set(strategyIdsOf(trade));
-  const strategies = workspace.strategies.filter(s => selectedStrategies.has(s.id) || (active && strategyActive(s)));
   const input = (key, label, step = 'any', extra = '') =>
-    `<label>${label}<input name="${key}" type="number" step="${step}" value="${html(trade?.[key])}" ${extra}></label>`;
-  const textField = ([key,label,limit]) => key === 'timeframe' || key.startsWith('emotion_')
-    ? `<label>${label}<input name="${key}" maxlength="${limit}" value="${html(trade?.[key])}"></label>`
-    : `<label>${label}<textarea name="${key}" rows="3" maxlength="${limit}">${html(trade?.[key])}</textarea></label>`;
-  const optionalSelect = (key,label,options) => `<label>${label}<select name="${key}">${options.map(([value,caption])=>
-    `<option value="${value}" ${String(trade?.[key] ?? '')===value?'selected':''}>${caption}</option>`).join('')}</select></label>`;
+    `<label>${label}<input name="${key}" type="number" inputmode="decimal" step="${step}" value="${html(trade?.[key])}" ${extra}></label>`;
+  const timeInput = (key,label) =>
+    `<label>${label}<input type="datetime-local" name="${key}" value="${serverInput(trade?.[key])}"></label>`;
   openEditor(trade ? '编辑交易' : '新增交易', `<fieldset ${active ? '' : 'disabled'}>
-    <section class="editor-section"><h3>基本信息</h3><p class="muted">一笔完整交易 · USD · MT5 UTC+2</p><div class="fields"><label>品种<select name="symbol_code">${symbols.map(s => `<option ${s === trade?.symbol_code ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
-    <label>方向<select name="direction"><option value="long">做多</option><option value="short" ${trade?.direction === 'short' ? 'selected' : ''}>做空</option></select></label>
-    ${input('final_net_pnl', '最终净盈亏（USD）', '0.01', 'required')}
-    ${input('initial_risk_amount', '初始风险（USD）', '0.01', 'min="0.01"')}
-    <label>开仓时间 · UTC+2<input type="datetime-local" name="opened_at" value="${serverInput(trade?.opened_at)}"></label>
-    <label>平仓时间 · UTC+2<input type="datetime-local" name="closed_at" value="${serverInput(trade?.closed_at)}"></label></div></section>
-    <fieldset class="editor-section"><legend>交易策略（选填，可多选）</legend>
-    ${strategies.length ? strategies.map(s => `<label class="check"><input type="checkbox" name="strategy_ids" value="${html(s.id)}" ${selectedStrategies.has(s.id) ? 'checked' : ''}>${html(s.name)}${strategyActive(s) ? '' : '（已停用）'}</label>`).join('') : '<p class="muted">暂无可选策略</p>'}
-    <p class="muted">不勾选即为未分类；已停用策略仅显示已有的关联。</p></fieldset>
-    <details><summary>价格与仓位</summary><div class="fields">
-    ${input('open_price','开仓价','any','min="0.00000001"')}${input('close_price','平仓价','any','min="0.00000001"')}
-    ${input('quantity','仓位数量','any','min="0.00000001"')}${input('initial_stop_price','初始止损价','any','min="0.00000001"')}
-    ${input('final_stop_price','最终止损价','any','min="0.00000001"')}
-    ${input('initial_risk_pct','初始风险比例（%）','0.0001','min="0.0001" max="100"')}
-    ${input('planned_rr','计划盈亏比','0.0001','min="0.0001"')}
-    </div><p class="muted">初始风险金额由你手动填写，R 值由最终净盈亏 ÷ 初始风险计算。最终止损与移动历史独立记录。</p></details>
-    <details><summary>交易计划与复盘（选填）</summary>
-    ${optionalSelect('review_status','复盘状态',[['','未设置'],['pending','待复盘'],['reviewed','已复盘']])}
-    ${reviewTextFields.map(textField).join('')}
-    </details>
-    <details><summary>交易纪律（选填）</summary><div class="fields">
-    ${disciplineFields.map(([key,label])=>optionalSelect(key,label,[['','未记录'],['true','是'],['false','否']])).join('')}
+    <section class="editor-section journal-basics"><h3>成交信息</h3><div class="fields">
+      <label>品种<select name="symbol_code">${symbols.map(s => `<option ${s === trade?.symbol_code ? 'selected' : ''}>${s}</option>`).join('')}</select></label>
+      <label>方向<select name="direction"><option value="long">做多</option><option value="short" ${trade?.direction === 'short' ? 'selected' : ''}>做空</option></select></label>
+      ${input('open_price','开仓价','any','min="0.00000001"')}
+      ${input('close_price','平仓价','any','min="0.00000001"')}
+      <div class="price-movement" data-movement hidden role="status"></div>
+      ${input('final_net_pnl', '最终净盈亏（USD）', '0.01', 'required')}
+      ${input('quantity','仓位数量','any','min="0.00000001"')}
+      ${timeInput('opened_at','开仓时间 · UTC+2')}
+      ${timeInput('closed_at','平仓时间 · UTC+2')}
+    </div></section>
+    <details class="journal-risk"><summary>风险与止损（选填）</summary><div class="fields">
+      ${input('initial_risk_amount', '初始风险（USD）', '0.01', 'min="0.01"')}
+      ${input('initial_stop_price','初始止损价','any','min="0.00000001"')}
+      ${input('final_stop_price','最终止损价','any','min="0.00000001"')}
+      ${input('initial_risk_pct','初始风险比例（%）','0.0001','min="0.0001" max="100"')}
+      ${input('planned_rr','计划盈亏比','0.0001','min="0.0001"')}
     </div></details>
-    </fieldset>
-    ${trade ? `<details id="trade-stops"><summary>移动止损历史</summary><p class="muted">按移动时间排序；前一价格来自初始止损或上一条记录。不会自动修改初始风险、最终止损或 R 值。</p><div class="stop-list"></div>${active?`<div class="stop-editor"><label>移动后止损价格<input type="number" step="any" data-stop-price></label><label>移动时间 · UTC+2<input type="datetime-local" data-stop-time></label><label>移动原因（选填）<textarea maxlength="500" data-stop-note rows="2"></textarea></label><button type="button" data-stop-save>新增止损记录</button><button type="button" data-stop-cancel>清空输入</button></div>`:''}<p role="status"></p></details>`:'<p class="muted">保存交易后可添加移动止损历史。</p>'}
-    ${trade ? '<details id="trade-tags"><summary>错误标签</summary><div class="tag-links"></div><p role="status"></p></details><details id="trade-images"><summary>交易截图</summary><div class="images"></div><p role="status"></p></details>' : active?newImageFields():''}`, '保存交易', active ? async data => {
+    ${trade ? '<details id="trade-images"><summary>交易截图</summary><div class="images"></div><p role="status"></p></details>' : newImageFields()}
+    ${tradeNotes(trade,true)}
+    </fieldset>`, '保存交易', active ? async data => {
       const optional = key => data.get(key) || null;
       const time = key => data.get(key) === serverInput(trade?.[key]) ? trade?.[key] ?? null : serverTime(data.get(key));
       const opened = time('opened_at');
@@ -1484,10 +1392,12 @@ function tradeEditor(trade, recycled = false) {
         });
         if(changed.length && !confirm('你正在主动修正初始止损或初始风险。修改初始风险金额会重新计算 R 值；移动止损请使用独立历史记录。确认修改？'))throw new Error('已取消初始风险修正，交易未保存。');
       }
-      const strategyIds = data.getAll('strategy_ids');
-      if (trade) {await writeTradeWithStrategies(payload, trade, strategyIds);return trade.id;}
       if(state.user?.id!==owner)throw Error('登录账户已变化，未保存交易。');
-      const id=crypto.randomUUID(),entry={id,queuedAt:new Date().toISOString(),payload,strategyIds};
+      if (trade) {
+        await writeTradeWithStrategies(payload, trade, strategyIdsOf(trade));
+        return trade.id;
+      }
+      const id=crypto.randomUUID(),entry={id,queuedAt:new Date().toISOString(),payload,strategyIds:[]};
       const selected=newImages?.items()??[];
       if(selected.length){
         newImages.lock(true);
@@ -1495,12 +1405,23 @@ function tradeEditor(trade, recycled = false) {
         catch(error){newImages?.lock(false);throw Error('本机未能保存待上传截图，交易尚未提交。请释放空间或移除图片后重试。');}
       }else storeFor(owner).put(entry);
       return id;
-    } : null, trade && active ? () => writeTrade({ deleted_at: new Date().toISOString() }, trade) : undefined, undefined, undefined, id=>{const saved=state.workspace?.trades.find(t=>t.id===id&&!t.deleted_at);if(saved&&!offlineMode)tradeDetail(saved);});
-  dialog.classList.add('trade-sheet');
-  const stops = dialog.querySelector('#trade-stops');
-  if(stops)bindStopHistory(stops,trade,active);
-  const tagDetails = dialog.querySelector('#trade-tags');
-  if (tagDetails) bindTradeTags(tagDetails, trade, active);
+    } : null, undefined, undefined, undefined, id=>{
+      const saved=state.workspace?.trades.find(t=>t.id===id&&!t.deleted_at);
+      if(saved&&!offlineMode)tradeDetail(saved);
+    });
+  dialog.classList.add('trade-sheet','trade-editor');
+  const form = dialog.querySelector('form');
+  const movement = form.querySelector('[data-movement]');
+  const updateMovement = () => {
+    const values = Object.fromEntries(['open_price','close_price','symbol_code','direction'].map(key=>[key,form.elements[key].value]));
+    const rows = priceMovementFields(values);
+    movement.hidden = rows.length===0;
+    movement.innerHTML = rows.length ? displayFields(rows) : '';
+  };
+  for (const key of ['open_price','close_price','symbol_code','direction']) {
+    form.elements[key].addEventListener('input', updateMovement);
+  }
+  updateMovement();
   const imageDetails = dialog.querySelector('#trade-images');
   if (imageDetails) bindTradeImages(imageDetails, trade, active, state.user.id);
   const picker=dialog.querySelector('#new-trade-images');
@@ -1530,7 +1451,7 @@ client.auth.onAuthStateChange((event, session) => {
     state.cycle = null;
     state.page = 'overview';
     state.dashboardRange='all';state.dashboardDay=null;pageScroll.clear();syncedAt=null;state.tradeSelected=null;state.tradePage=1;state.tradeSymbol=state.tradeDirection=state.tradeResult=state.tradeSearch=state.tradeFrom=state.tradeTo='';
-    state.month = state.day = null;state.calendarMode='month';state.libraryMode='strategies';state.libraryStatus='all';state.librarySearch='';state.cashFilter='';state.recycleScope='all';state.recycleSymbol=state.recycleSearch='';state.recycleSelected=[];
+    state.month = state.day = null;state.calendarMode='month';state.libraryMode='strategies';state.libraryStatus='all';state.librarySearch='';state.cashFilter='';
     state.analyticsSymbol = state.analyticsStrategy = '';
     state.allAnalytics = false;state.analysisScope='cycle';state.analysisFrom=state.analysisTo=state.analysisDirection=state.analysisGroup='';state.analysisStrategies=[];state.analysisEquityCycle=null;
     if (dialog.open) dialog.close();

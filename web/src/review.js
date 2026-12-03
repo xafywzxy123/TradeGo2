@@ -4,11 +4,14 @@ export const disciplineFields = [
   ['early_exit','提前平仓'], ['impulsive','冲动交易'], ['chased','追单'],
   ['broke_stop_rule','违反止损规则'], ['emotion_affected','受情绪影响'],
 ];
+export const journalNoteFields = [
+  ['entry_reason','入场原因',5000], ['review_notes','复盘反思',10000],
+];
 export const reviewTextFields = [
   ['timeframe','分析周期',20], ['trade_plan','交易计划',5000],
-  ['entry_reason','入场原因',5000], ['exit_reason','出场原因',5000],
+  journalNoteFields[0], ['exit_reason','出场原因',5000],
   ['emotion_before','开仓前情绪',50], ['emotion_after','平仓后情绪',50],
-  ['review_notes','复盘笔记',10000],
+  journalNoteFields[1],
 ];
 export const reviewStatusLabel = value => ({pending:'待复盘',reviewed:'已复盘'})[value] ?? '未设置';
 export function reviewPayload(form) {

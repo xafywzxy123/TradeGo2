@@ -2,7 +2,7 @@ import { PDFDocument, rgb } from 'pdf-lib';
 import fontkit from '@pdf-lib/fontkit';
 import fontUrl from '@expo-google-fonts/noto-sans-sc/400Regular/NotoSansSC_400Regular.ttf?url';
 import { client, unwrap } from './data.js';
-import { imageStage, stages } from './images.js';
+import { imageStage } from './images.js';
 import { money, serverInput } from './metrics.js';
 import {chronologyReason,percentText,streakText} from './chronology.js';
 import {encodeReportSource,decodeReportSource} from './report-source.js';
@@ -322,9 +322,9 @@ export async function makePdf({ label, trades, rows, analysis, strategies = [], 
     for(const [key,label] of reviewTextFields)if(trade[key])line(label+'：'+trade[key]);
     for(const [key,label] of disciplineFields)if(typeof trade[key]==='boolean')line(label+'：'+(trade[key]?'是':'否'),10);
     if(row.mistake_tag_names?.length)line('错误标签：'+row.mistake_tag_names.join('、'));
-    for(const {image,stage,number} of manifest.byTrade.get(trade.id)){
+    for(const {image,number} of manifest.byTrade.get(trade.id)){
       progress?.(number,manifest.total);
-      const caption='截图 '+number+'/'+manifest.total+' · '+stages[stage]+' · '+(image.file_name??'交易截图');
+      const caption='截图 '+number+'/'+manifest.total+' · '+(image.file_name??'交易截图');
       let picture;
       try{
         const blob=unwrap(await client.storage.from('trade-images').download(image.storage_path));

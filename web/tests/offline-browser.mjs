@@ -37,8 +37,6 @@ let managedReport=false,managedGeneration=null,managedReservations=new Map(),man
 const managedState=()=>({epoch:reportRevision,generation:managedGeneration,filename:managedGeneration?'report-pub-'+managedGeneration+'.pdf':reportRevision});
 let atomicEnabled=false,atomicReads=0,atomicDetailReads=0,legacyDetailReads=0;
 let afterAtomicDetailRead=null;
-let cleanupEnabled=false, cleanupJobs=[];
-let cleanupLockRequests=0;
 let archiveRequests=0;
 const forbiddenRequests=[];
 const stops = new Map();
@@ -59,7 +57,7 @@ try {
     const url = new URL(request.url());
     const send = json => route.fulfill({json});
     // Record forbidden requests independently of route assertions; never silently mock a mutation.
-    if((url.pathname.endsWith('/trades')&&request.method()==='DELETE')||/\/rpc\/(finalize_trade_cleanup|send_security_mail|claim_security_mail|process_security_mail)$/.test(url.pathname)||url.pathname.includes('/functions/v1/tradego-maintenance')){
+    if((url.pathname.endsWith('/trades')&&request.method()==='DELETE')||/\/rpc\/(?:\w*trade_cleanup\w*|preview_trade_image_cleanup|send_security_mail|claim_security_mail|process_security_mail)$/.test(url.pathname)||url.pathname.includes('/functions/v1/tradego-maintenance')){
       forbiddenRequests.push(request.method()+' '+url.pathname);
       return route.fulfill({status:403,json:{message:'Forbidden fixture operation'}});
     }
@@ -150,18 +148,6 @@ try {
       if(loseManagedAck){loseManagedAck=false;return route.abort('failed');}
       return send(managedState());
     }
-    if(url.pathname.endsWith('/rpc/my_trade_cleanup_status'))return send({enabled:cleanupEnabled,jobs:cleanupJobs});
-    if(url.pathname.endsWith('/rpc/preview_trade_image_cleanup')){
-      const args=request.postDataJSON();return send({trade_id:args.p_trade_id,version:args.p_expected_version,linked_count:2,object_count:2,orphan_count:0,missing_count:0,blocked_count:0,execute_enabled:false});
-    }
-    if(url.pathname.endsWith('/rpc/lock_my_trade_cleanup')){
-      cleanupLockRequests++;
-      assert.equal(cleanupEnabled,true,'disabled UI must not start a task');
-      const args=request.postDataJSON();assert.equal(args.p_confirm,'PERMANENT_DELETE');
-      const row=cloud.get(args.p_trade_id);assert(row?.deleted_at);assert.equal(row.version,args.p_expected_version);
-      cleanupJobs=[{trade_id:row.id,cycle_id:row.cycle_id,state:'locked',attempts:0,created_at:new Date().toISOString()}];
-      return route.abort('failed'); // server committed the fixture lock; response lost
-    }
     if(url.pathname.endsWith('/rpc/archive_trading_cycle')){archiveRequests++;return route.fulfill({status:409,json:{message:'Archive is forbidden in this read-only fixture'}});}
     if (url.pathname.endsWith('/accounts')) return send([account]);
     if (url.pathname.endsWith('/trading_cycles')) return send([cycle]);
@@ -187,6 +173,18 @@ try {
     }
     if (url.pathname.endsWith('/rpc/save_trade_with_strategies')) {
       const {p_trade_id:id,p_payload:payload,p_strategy_ids:ids,p_expected_version:version,p_expected_strategy_ids:expected} = request.postDataJSON();
+      if(version!==null){
+        const row=cloud.get(id);
+        assert.deepEqual(ids,expected,'editing must preserve all historical strategies');
+        assert.deepEqual(expected,[stratA,stratB].sort());
+        assert.equal(Object.hasOwn(payload,'trade_plan'),false);
+        assert.equal(Object.hasOwn(payload,'review_status'),false);
+        assert.equal(Object.hasOwn(payload,'followed_plan'),false);
+        if(!row||row.version!==version||row.deleted_at)return send(null,409);
+        Object.assign(row,payload);
+        row.version++;
+        return send({id,version:row.version});
+      }
       assert.deepEqual(expected,[],'new queued trade must use the guarded RPC');
       assert.equal(version,null);
       assert.equal(Object.hasOwn(payload,'strategy_id'),false);
@@ -262,15 +260,16 @@ try {
   }
   await page.getByRole('button',{name:'记一笔'}).click();
   await page.getByLabel('最终净盈亏（USD）').fill('25');
-  await page.getByLabel('测试策略甲').check();
-  await page.getByLabel('测试策略乙').check();
-  await page.getByText('交易计划与复盘（选填）',{exact:true}).click();
-  await page.getByLabel('复盘状态').selectOption('reviewed');
-  await page.getByLabel('交易计划',{exact:true}).fill('测试交易计划');
-  await page.getByLabel('开仓前情绪').fill('平静');
-  await page.getByText('交易纪律（选填）',{exact:true}).click();
-  await page.getByLabel('遵守交易计划').selectOption('true');
-  await page.locator('select[name=chased]').selectOption('false');
+  const editor=page.locator('#editor');
+  assert.equal(await editor.locator('[name=strategy_ids],[name=trade_plan],[name=review_status],[name=followed_plan],[data-new-stage]').count(),0);
+  assert.ok(await editor.locator('#new-trade-images + .journal-notes').count());
+  await editor.getByLabel('方向').selectOption('short');
+  await editor.getByLabel('开仓价').fill('2642.75');
+  await editor.getByLabel('平仓价').fill('2637.42');
+  await editor.locator('[data-movement]').getByText('+5.33',{exact:true}).waitFor();
+  await editor.locator('[data-movement]').getByText('+533',{exact:true}).waitFor();
+  await editor.getByLabel('入场原因').fill('阻力位确认');
+  await editor.getByLabel('复盘反思').fill('下次等回踩');
   await page.getByRole('button',{name:'保存交易'}).click();
   await page.getByRole('heading',{name:'待同步交易'}).waitFor();
   assert.equal(cloud.size,0);
@@ -312,13 +311,12 @@ try {
   assert.equal(insertRequests,2);
   assert.deepEqual(cloud.get(legacyId).trade_strategies.map(s=>s.strategy_id),[stratA]);
   const modern = [...cloud.values()].find(row=>row.id!==legacyId);
-  assert.deepEqual(modern.trade_strategies.map(s=>s.strategy_id).sort(),[stratA,stratB]);
-  assert.equal(modern.review_status,'reviewed');
-  assert.equal(modern.trade_plan,'测试交易计划');
-  assert.equal(modern.emotion_before,'平静');
-  assert.equal(modern.followed_plan,true);
-  assert.equal(modern.chased,false);
-  assert.equal(modern.early_exit,null);
+  assert.deepEqual(modern.trade_strategies,[]);
+  assert.equal(modern.entry_reason,'阻力位确认');
+  assert.equal(modern.review_notes,'下次等回踩');
+  assert.equal(Object.hasOwn(modern,'trade_plan'),false);
+  assert.equal(Object.hasOwn(modern,'review_status'),false);
+  assert.equal(Object.hasOwn(modern,'followed_plan'),false);
   // Exercise saved trade's independent history without changing the parent.
   await page.locator('[data-trade="'+modern.id+'"]').click();
   await page.getByText('移动止损历史',{exact:true}).click();
@@ -336,6 +334,9 @@ try {
   assert.equal([...stops.values()][0].stop_price,'2506');
   await page.getByRole('button',{name:'关闭',exact:true}).click();
   console.log('PASS: offline PWA reload, persisted trade, reconnect and response-loss deduplication');
+  // Simulate a historical row to check that hidden fields and associations survive editing.
+  Object.assign(modern,{trade_strategies:[stratA,stratB].map(strategy_id=>({strategy_id})),
+    review_status:'reviewed',trade_plan:'测试交易计划',emotion_before:'平静',followed_plan:true,chased:false});
   // Independent storage context represents a second device; both use the same mocked cloud.
   const secondContext=await browser.newContext({viewport:{width:820,height:1180}});
   try{
@@ -351,13 +352,23 @@ try {
     assert.equal(insertRequests,2);
     await second.locator('[data-trade="'+modern.id+'"]').click();
     await second.getByRole('button',{name:'编辑交易',exact:true}).click();
-    await second.getByText('交易计划与复盘（选填）',{exact:true}).click();
-    assert.equal(await second.locator('[name=trade_plan]').inputValue(),'测试交易计划');
+    assert.equal(await second.getByLabel('入场原因').inputValue(),'阻力位确认');
+    assert.equal(await second.getByLabel('复盘反思').inputValue(),'下次等回踩');
+    await second.getByLabel('复盘反思').fill('第二台设备补充反思');
+    await second.getByRole('button',{name:'保存交易',exact:true}).click();
+    await second.getByText('第二台设备补充反思',{exact:true}).waitFor();
+    assert.equal(modern.trade_plan,'测试交易计划');
+    assert.equal(modern.followed_plan,true);
+    assert.equal(modern.trade_strategies.length,2);
     await second.getByRole('button',{name:'关闭',exact:true}).click();
     await second.getByRole('button',{name:'退出',exact:true}).click();
     await second.getByRole('heading',{name:'登录',exact:true}).waitFor();
+    const beforeSync=await page.locator('main').elementHandle();
     await page.getByRole('button',{name:'刷新',exact:true}).click();
-    await page.getByRole('cell',{name:'$25.00',exact:true}).waitFor();
+    await page.waitForFunction(el=>!el.isConnected,beforeSync);
+    await page.locator('[data-trade="'+modern.id+'"]').click();
+    await page.locator('#editor').getByText('第二台设备补充反思',{exact:true}).waitFor();
+    await page.getByRole('button',{name:'关闭',exact:true}).click();
     assert.equal(insertRequests,2);
     console.log('PASS: independent browser context receives synchronized trade and local sign-out preserves first context');
   }finally{await secondContext.close();}
@@ -392,15 +403,17 @@ try {
   await page.getByRole('button',{name:'首页',exact:true}).click();
   await page.locator('.capital-hero').waitFor();
   await page.locator('#pnl-chart').waitFor();
+  await page.locator('#more-nav').click();
+  await page.locator('nav [data-page=funds]').click();
   // Guard at dialog open and again at confirmation, even if the queue changed meanwhile.
   const sealPendingKey='tradego2:offline:'+user.id+':trade:seal-fixture';
   await page.evaluate(key=>localStorage.setItem(key,JSON.stringify({id:'seal-fixture',queuedAt:'2026-12-01T00:00:00Z',payload:{cycle_id:'test-cycle'}})),sealPendingKey);
-  await page.locator('#archive').click();
+  await page.locator('#fund-archive').click();
   await page.getByText('本机还有待同步交易，请先处理全部待同步记录，再封存周期。',{exact:true}).waitFor();
   assert.equal(await page.locator('#editor').evaluate(d=>d.open),false);
   assert.equal(archiveRequests,0);
   await page.evaluate(key=>localStorage.removeItem(key),sealPendingKey);
-  await page.locator('#archive').click();
+  await page.locator('#fund-archive').click();
   await page.getByLabel('我已确认其他设备没有待同步交易').check();
   await page.evaluate(key=>localStorage.setItem(key,JSON.stringify({id:'seal-fixture',queuedAt:'2026-12-01T00:00:00Z',payload:{cycle_id:'test-cycle'}})),sealPendingKey);
   await page.getByRole('button',{name:'确认封存',exact:true}).click();
@@ -409,6 +422,7 @@ try {
   await page.evaluate(key=>localStorage.removeItem(key),sealPendingKey);
   await page.getByRole('button',{name:'关闭',exact:true}).click();
   console.log('PASS: cycle seal blocks local pending entries before opening and before submit');
+  await page.getByRole('button',{name:'首页',exact:true}).click();
   await page.locator('[data-dash-range="week"]').click();
   assert.equal(await page.locator('[data-dash-range="week"]').getAttribute('aria-pressed'),'true');
   await page.locator('#dashboard-day').selectOption('2026-12-01');
@@ -604,44 +618,30 @@ try {
   await page.waitForFunction(id=>Boolean(localStorage.getItem('tradego2:offline:'+id+':workspace')),user.id);
   console.log('PASS: confirmed local snapshot cleanup, auth preserved and snapshot rebuilt online');
   await page.getByRole('button',{name:'更多',exact:true}).click();
-  await page.getByRole('button',{name:'回收站',exact:true}).click();
-  assert.equal(await page.locator('.recycle-item').count(),1);
-  await page.getByRole('button',{name:'永久删除检查',exact:true}).click();
-  await page.getByText('当前仅开放只读检查，永久删除尚未开放。没有启动清理任务，也没有删除任何数据。',{exact:true}).waitFor();
-  assert.equal(await page.locator('#editor button[type=submit]').count(),0);
-  assert.equal(cleanupLockRequests,0,'HOLD preview must not start cleanup');
-  assert.equal(cleanupJobs.length,0);
-  assert.deepEqual(forbiddenRequests,[]);
-  await page.getByRole('button',{name:'关闭',exact:true}).click();
-  await page.locator('#recycle-symbol').selectOption('BTCUSD');
-  assert.equal(await page.locator('.recycle-item').count(),0);
-  await page.locator('#recycle-symbol').selectOption('');
-  await page.locator('#recycle-all').click();
-  await page.locator('#recycle-restore').click();
-  await page.getByRole('heading',{name:'批量恢复交易',exact:true}).waitFor();
-  await page.getByRole('button',{name:'关闭',exact:true}).click();
-  await page.locator('#recycle-clear').click();
-  await page.screenshot({path:'ui-screenshots/mobile-recycle.png',fullPage:true});
-  // Actual versioned mock write, not merely opening and canceling the dialog.
-  await page.locator('#recycle-all').click();
-  await page.locator('#recycle-restore').click();
-  await page.getByRole('button',{name:'确认恢复',exact:true}).click();
-  await page.getByText('已恢复 1 笔',{exact:true}).waitFor();
-  assert.equal(cloud.get(removed.id).deleted_at,null);
+  assert.equal(await page.getByRole('button',{name:/回收站/}).count(),0);
   await page.getByRole('button',{name:'交易记录',exact:true}).first().click();
-  await page.locator('[data-trade="'+removed.id+'"]').waitFor();
-  assert.equal(await page.locator('.trade-metrics .metric').first().locator('strong').textContent(),'4');
-  await page.locator('[data-trade="'+removed.id+'"]').click();
-  await page.getByRole('button',{name:'移入回收站',exact:true}).click();
+  assert.equal(await page.locator('[data-trade="'+removed.id+'"]').count(),0);
+  const timestamp=removed.deleted_at;
+  const deleteFixture={...removed,id:'delete-fixture',deleted_at:null};
+  cloud.set(deleteFixture.id,deleteFixture);
+  await page.getByRole('button',{name:'刷新',exact:true}).click();
+  await page.locator('[data-trade="'+deleteFixture.id+'"]').click();
+  await page.getByRole('button',{name:'删除交易',exact:true}).click();
+  await page.getByRole('heading',{name:'删除交易',exact:true}).waitFor();
+  await page.getByRole('button',{name:'关闭',exact:true}).click();
+  assert.equal(cloud.get(deleteFixture.id).deleted_at,null);
+  await page.locator('[data-trade="'+deleteFixture.id+'"]').click();
+  await page.getByRole('button',{name:'删除交易',exact:true}).click();
   await page.getByRole('button',{name:'确认',exact:true}).click();
-  await page.locator('[data-trade="'+removed.id+'"]').waitFor({state:'detached'});
-  assert.ok(cloud.get(removed.id).deleted_at);
+  await page.locator('[data-trade="'+deleteFixture.id+'"]').waitFor({state:'detached'});
+  assert.ok(cloud.get(deleteFixture.id).deleted_at);
+  assert.equal(cloud.get(removed.id).deleted_at,timestamp);
   assert.equal(await page.locator('.trade-metrics .metric').first().locator('strong').textContent(),'3');
-  console.log('PASS: mock versioned recycle restore, statistics inclusion, and soft deletion');
+  console.log('PASS: no recycle entry, confirmation and versioned soft deletion');
   // Every navigation destination at each supported width, including compact More.
   for(const width of [320,390,820,1280]){
     await page.setViewportSize({width,height:844});
-    for(const dest of ['overview','trades','analytics','calendar','library','funds','reports','recycle','settings']){
+    for(const dest of ['overview','trades','analytics','calendar','library','funds','reports','settings']){
       const target=page.locator('nav [data-page="'+dest+'"]');
       if(!(await target.isVisible()))await page.locator('#more-nav').click();
       await target.click();
@@ -650,7 +650,7 @@ try {
       if(dest==='settings')assert.equal(await page.locator('.settings-section').count(),6);
       // Only actionable controls; descriptive text about disabled features is allowed.
       const controls=await page.locator('main').getByRole('button').allTextContents();
-      for(const label of controls)assert.ok(!/草稿箱|批量导入|导入交易|自动备份|手动备份|恢复备份|交易时段|亚洲盘|欧洲盘|美国盘|导出\s*(Excel|CSV|JSON)|注销账户|双重验证/i.test(label),'retired control on '+dest+': '+label);
+      for(const label of controls)assert.ok(!/草稿箱|批量导入|导入交易|自动备份|手动备份|恢复备份|交易时段|亚洲盘|欧洲盘|美国盘|导出\s*(Excel|CSV|JSON)|注销账户|双重验证|回收站/i.test(label),'retired control on '+dest+': '+label);
       if(dest==='library'){
         await page.locator('[data-library-mode="tags"]').click();
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'tags overflow at '+width);
@@ -661,7 +661,7 @@ try {
   await page.setViewportSize({width:390,height:844});
   await page.locator('#more-nav').click();
   await page.getByRole('button',{name:'数据中心',exact:true}).click();
-  console.log('PASS: all nine navigation destinations and both library views at 320/390/820/1280 widths');
+  console.log('PASS: all eight navigation destinations and both library views at 320/390/820/1280 widths');
   assert.equal(await page.locator('.data-metrics .metric').count(),3);
   await page.screenshot({path:'ui-screenshots/mobile-data-center.png',fullPage:true});
   for(const width of [320,820,1280]){
@@ -683,7 +683,7 @@ try {
     return {name:file.suggestedFilename(),path,bytes:await readFile(path)};
   };
   const expectedNames = '测试策略甲、测试策略乙';
-  for (const check of await reportForm.locator('[name=stages]').all()) await check.uncheck();
+  for (const check of await reportForm.locator('[name=include_images]').all()) await check.uncheck();
   const pdfText = path => execFileSync('pdftotext',['-enc','UTF-8',path,'-'],{encoding:'utf8'}).replace(/\s+/g,'');
   // Both date and all-cycle PDF downloads must exclude deleted trades and never overwrite cycle reports.
   await scope.selectOption('date');
@@ -782,7 +782,7 @@ try {
   await page.waitForFunction(el => !el.isConnected, priorReportForm);
   await reportForm.waitFor({state:'visible'});
   await scope.selectOption('cycle');
-  for (const check of await page.locator('#report-form [name=stages]').all()) await check.uncheck();
+  for (const check of await page.locator('#report-form [name=include_images]').all()) await check.uncheck();
   const secondPdf = await download();
   assert.ok(pdfText(secondPdf.path).includes('交易3笔·净盈亏$31.00'));
   await reportForm.getByText('已更新本周期最新 PDF。',{exact:true}).waitFor();
@@ -821,7 +821,7 @@ try {
   await page.waitForFunction(el=>!el.isConnected,reportBeforeLong);
   await reportForm.waitFor({state:'visible'});
   await scope.selectOption('all');
-  for(const box of await reportForm.locator('[name=stages]').all())await box.check();
+  for(const box of await reportForm.locator('[name=include_images]').all())await box.check();
   const detailReadsBefore=legacyDetailReads,atomicBefore=atomicDetailReads;
   const originalPnl=modern.final_net_pnl;
   afterAtomicDetailRead=()=>{modern.final_net_pnl=Number(originalPnl)+1;};
@@ -874,7 +874,7 @@ try {
   assert.equal(reportWrites.length,writesBefore,'incomplete PDF must never replace cloud report');
   unavailableReportImage=null;
   managedReport=true;loseManagedAck=true;
-  for(const check of await reportForm.locator('[name=stages]').all())await check.uncheck();
+  for(const check of await reportForm.locator('[name=include_images]').all())await check.uncheck();
   const managedPdf=await download();
   await reportForm.getByText('已更新本周期最新 PDF。',{exact:true}).waitFor();
   assert.equal(managedCommitCount,1);assert.equal(reportWrites.at(-1),user.id+'/'+cycle.id+'/'+managedState().filename);
@@ -883,37 +883,8 @@ try {
   await reportForm.getByText('已载入本周期最新 PDF。',{exact:true}).waitFor();
   console.log('PASS: actual browser managed PDF upload and lost commit acknowledgement recovery');
   console.log('PASS: 14 actual embedded images across four stages; missing file identifies incomplete PDF on every page and preserves latest cloud report');
-  assert.equal(cleanupLockRequests,0,'no cleanup requests while HOLD');
-  assert.deepEqual(forbiddenRequests,[],'no direct hard delete, mail dispatch or maintenance invocation');
-  console.log('PASS: fixed product settings, retired controls absent across all nine routes, HOLD network restrictions');
-  // Explicitly enable only this browser fixture, never the hosted database.
-  cleanupEnabled=true;
-  await page.getByRole('button',{name:'更多',exact:true}).click();
-  await page.getByRole('button',{name:'回收站',exact:true}).click();
-  await page.locator('#cleanup-refresh').click();
-  await page.getByText('提交后不可撤销；以服务器状态为准。',{exact:true}).waitFor();
-  await page.getByRole('button',{name:'永久删除检查',exact:true}).click();
-  await page.getByLabel('输入「永久删除」确认').fill('错误');
-  await page.getByLabel('我已确认其他设备的待同步交易已处理').check();
-  await page.getByRole('button',{name:'确认永久删除',exact:true}).click();
-  await page.getByText('请完整输入永久删除并确认同步状态。',{exact:true}).waitFor();
-  assert.equal(cleanupJobs.length,0);
-  await page.getByLabel('输入「永久删除」确认').fill('永久删除');
-  await page.getByRole('button',{name:'确认永久删除',exact:true}).click();
-  await page.getByText('删除任务已受理，尚未完成。请刷新删除任务查看结果。',{exact:true}).waitFor();
-  assert.equal(cleanupJobs.length,1);
-  assert.equal(cleanupLockRequests,1,'lost response resolved without repeating the destructive request');
-  assert.deepEqual(forbiddenRequests,[],'client never invokes finalizer or mail worker');
-  assert.equal(await page.locator('[data-recycle-check]').isDisabled(),true);
-  assert.equal(await page.locator('[data-delete-preview]').count(),0);
-  await page.screenshot({path:'ui-screenshots/mobile-cleanup-task.png',fullPage:true});
-  console.log('PASS: disabled deletion default, typed confirmation, lost acknowledgement reconciled, locked recycle UI');
-  const completedId=cleanupJobs[0].trade_id;
-  cloud.delete(completedId);cleanupJobs[0].state='completed';cleanupJobs[0].completed_at=new Date().toISOString();
-  await page.locator('#cleanup-refresh').click();
-  await page.getByText('数据库删除完成 · 残留复查中',{exact:true}).waitFor();
-  assert.equal(await page.locator('[data-recycle-check][value="'+completedId+'"]').count(),0);
-  // New trade selection supports multiple batches, classification and removal.
+  assert.deepEqual(forbiddenRequests,[],'no cleanup or hard-delete requests, mail dispatch or maintenance invocation');
+  // New trade selection supports multiple batches and removal.
   await page.getByRole('button',{name:'首页',exact:true}).click();
   await page.locator('.floating').click();
   const selection=page.locator('#new-trade-images');
@@ -921,7 +892,6 @@ try {
   await page.locator('[name=final_net_pnl]').fill('0.01');
   const uploadFixture=i=>({name:'new-image-'+i+'.png',mimeType:'image/png',buffer:imageFixtureBytes});
   await selection.locator('[data-new-files]').setInputFiles(Array.from({length:13},(_,i)=>uploadFixture(i)));
-  await selection.locator('[data-new-stage]').selectOption('exit');
   await selection.locator('[data-new-files]').setInputFiles([uploadFixture(13),uploadFixture(14)]);
   await selection.getByRole('button',{name:'移除',exact:true}).last().click();
   await selection.getByText('14 张 · 2/2',{exact:true}).waitFor();
@@ -947,7 +917,7 @@ try {
   assert.equal(uploadedImageObjects.size,14);
   const newImages=imageFixtures.filter(i=>i.file_name?.startsWith('new-image-'));
   assert.equal(newImages.length,14);assert.equal(new Set(newImages.map(i=>i.storage_path)).size,14);
-  assert.equal(newImages.filter(i=>i.storage_path.includes('/exit/')).length,1);
+  assert.ok(newImages.every(i=>i.storage_path.includes('/other/')));
   console.log('PASS: new trade 14 attachments, partial response failure, reload recovery and no duplicate trade/image');
 
 } finally {
