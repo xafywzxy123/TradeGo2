@@ -346,6 +346,7 @@ function renderLiveOverview(today,cycle,trades,flows,points) {
   const pageRows=rows.slice((state.livePage-1)*pageSize,state.livePage*pageSize);
   const chart=dashboardDays(cycle?.initial_capital??0,trades,flows).filter(row=>matches(row.day));
   const dailyCash=flows.filter(flow=>matches(serverInput(flow.occurred_at).slice(0,10)));
+  const periodPnl=dashboardDays(0,rows,dailyCash);
   const netFlow=fromCents(sumCents(dailyCash.map(cashCents)));
   const tabs=Object.entries(liveRanges).map(([id,label])=>
     '<button type="button" data-live-range="'+id+'" aria-pressed="'+(id===range)+'">'+label+'</button>').join('');
@@ -357,7 +358,7 @@ function renderLiveOverview(today,cycle,trades,flows,points) {
       ['胜率',rateText(metrics.winRate)],['PF',pfText(metrics.profitFactor)],['平均 R',metrics.meanR?.toFixed(2)??'—'],
       ['最大回撤',rows.length?money(metrics.drawdown):'—','negative'],['净资金流水',money(netFlow),pnlTone(netFlow)],
       ['实盘当前权益',money(points.at(-1).equity)]],'live-metrics')+
-    '<div class="analysis-curve-grid"><section class="card"><h2>交易盈亏曲线</h2>'+trendSvg(chart,'pnl',{label:'累计净盈亏曲线'})+
+    '<div class="analysis-curve-grid"><section class="card"><h2>交易盈亏曲线</h2><p class="muted">所选期间累计净盈亏</p>'+trendSvg(periodPnl,'pnl',{label:'累计净盈亏曲线'})+
     '</section><section class="card"><h2>资金变化曲线</h2><p class="muted">含资金流水</p>'+trendSvg(chart,'equity',{label:'资金变化曲线'})+
     '</section></div><section class="card"><div class="section-head"><h2>'+key+' 实盘订单</h2><span>'+rows.length+' 笔</span></div>'+
     renderTable(pageRows,'此范围暂无实盘交易')+(pageCount>1?
@@ -783,7 +784,9 @@ function drawDashboardChart(canvas,rows,key,color,chosen){
 function trendSvg(rows,key,{bars=false,label='趋势图'}={}){
  if(!rows.length)return '<div class="empty">暂无可绘制的数据</div>';
  const width=600,height=200,left=82,right=584,top=18,bottom=162;
- const series=rows.map(r=>r[key]);const before=rows[0][key==='cumulative'?'before':key==='equity'?'beforeEquity':'beforeDrawdown']??series[0];
+ const beforeKey={cumulative:'before',equity:'beforeEquity',pnl:'beforePnl',drawdown:'beforeDrawdown'}[key];
+ const series=rows.map(r=>r[key]);
+ const before=rows[0][beforeKey]??series[0];
  const values=[before,...series,...(bars?rows.map(r=>r.net):[]),...(key==='equity'?[]:[0])];
  const low=Math.min(...values),high=Math.max(...values),span=high-low||Math.max(1,Math.abs(high)*.1),min=low-span*.1,max=high+span*.1;
  const x=i=>left+(right-left)*(i+1)/rows.length,y=v=>bottom-(v-min)/(max-min)*(bottom-top);

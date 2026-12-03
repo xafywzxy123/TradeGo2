@@ -21,6 +21,7 @@ const backtestRows=[
   ...Array.from({length:99},(_,i)=>makeTrade('backtest-'+i,current,'1.00','2026-11-01T23:00:00Z')),
 ];
 const liveRows=[];
+const liveCash=[];
 let liveStarted=false;
 let archived=false;
 const browser=await chromium.launch();
@@ -36,7 +37,7 @@ try {
       const mode=request.postDataJSON().p_mode;
       if(mode==='live'&&!liveStarted)return route.fulfill({body:'null',contentType:'application/json'});
       const snapshot={account:mode==='live'?live:backtest,cycles:mode==='live'?[liveCycle]:[current,old],
-        trades:mode==='live'?liveRows:backtestRows,cash:[],strategies:[],tags:[],details:null};
+        trades:mode==='live'?liveRows:backtestRows,cash:mode==='live'?liveCash:[],strategies:[],tags:[],details:null};
       return send({snapshot,fingerprint:'a'.repeat(64)});
     }
     if(url.pathname.endsWith('/rpc/start_my_live_journal')){
@@ -111,6 +112,22 @@ try {
     assert.equal(await page.locator('.live-metrics .metric').first().locator('strong').textContent(),'1');
     assert.equal(await page.locator('.live-metrics .metric').nth(1).locator('strong').textContent(),'$25.00');
   }
+  await addTrade('-10','2026-12-01T09:00');
+  await addTrade('4','2026-12-02T09:00');
+  liveCash.push({id:'live-deposit',account_id:live.id,cycle_id:liveCycle.id,type:'deposit',amount:'40.00',
+    occurred_at:'2026-12-01T12:00:00Z',created_at:'2026-12-01T12:00:00Z',deleted_at:null});
+  await page.getByRole('button',{name:'刷新',exact:true}).click();
+  await page.locator('.live-metrics .metric').last().getByText('$559.00',{exact:true}).waitFor();
+  await page.locator('[data-live-range="month"]').click();
+  await page.locator('#live-period').selectOption('2026-12');
+  assert.equal(await page.locator('.live-metrics .metric').nth(1).locator('strong').textContent(),'-$6.00');
+  const cashChart=page.getByRole('img',{name:'资金变化曲线',exact:true});
+  assert.deepEqual(await cashChart.locator('circle title').allTextContents(),['2026-12-01 $555.00','2026-12-02 $559.00']);
+  const pnlChart=page.getByRole('img',{name:'累计净盈亏曲线',exact:true});
+  assert.deepEqual(await pnlChart.locator('circle title').allTextContents(),['2026-12-01 -$10.00','2026-12-02 -$6.00']);
+  const anchorY=(await pnlChart.locator('polyline').getAttribute('points')).split(' ')[0].split(',')[1];
+  assert.equal(Number(anchorY),Number(await pnlChart.locator('line[stroke="#61738c"]').getAttribute('y1')),
+    'the period P/L chart should start from zero');
   for(const width of [320,390,820,1280]){
     await page.setViewportSize({width,height:844});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'live overview overflow at '+width);
