@@ -66,7 +66,7 @@ $$;
 
 CREATE TEMP TABLE journal_upgrade_before AS SELECT pg_temp.journal_upgrade_fixture(auth.uid()) AS payload;
 
-\ir ../migrations/20261203152721_backtest_and_live_journals.sql
+\ir ../migrations/20261203161600_backtest_and_live_journals.sql
 
 DO $$
 DECLARE
