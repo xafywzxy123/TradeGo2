@@ -77,51 +77,11 @@ jobs:
           set -euo pipefail
           command -v psql >/dev/null || (sudo apt-get update && sudo apt-get install -y postgresql-client)
           export PGHOST=127.0.0.1 PGPORT=54322 PGUSER=postgres PGPASSWORD=postgres PGDATABASE=postgres PGCONNECT_TIMEOUT=10
-          # Never link or connect to a hosted project; the runner uses local default credentials.
-          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select to_regclass('public.trades') is null")" = t
-          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select current_setting('server_version_num')::int between 170000 and 179999")" = t
-          phase_b="supabase/migrations/20261202130841_enforce_tradego_session_access.sql"
-          phase_c="supabase/migrations/20261202131434_install_disabled_trade_cleanup_lifecycle.sql"
-          phase_d="supabase/migrations/20261202133101_enable_sql_only_health_cron.sql"
-          for migration in supabase/migrations/*.sql; do
-            # Legacy SQL fixtures predate session_id. Verify them at phase A.
-            # Phase B is the last formal migration and is replayed exactly once below.
-            if test "$migration" = "$phase_b" || test "$migration" = "$phase_c" || test "$migration" = "$phase_d"; then continue; fi
-            echo "Replay $migration"
-            # The captured baseline owns its explicit BEGIN/COMMIT.
-            # Applied Supabase migrations expect one transaction per file.
-            case "$migration" in
-              */20261201143500_tradego2_baseline.sql)
-                psql -X -v ON_ERROR_STOP=1 -f "$migration"
-                ;;
-              *)
-                psql -X -v ON_ERROR_STOP=1 --single-transaction -f "$migration"
-                ;;
-            esac
-          done
-          for test in release-security-gates trading-cycles cash-transactions mistake-tags review-settings trade-image-metadata storage-policies report-storage post-legacy-strategy-regression trade-review-fields trade-stop-history legacy-cleanup-data-gates restrict-direct-hard-delete; do
-            echo "Verify $test"
-            psql -X -v ON_ERROR_STOP=1 -f "supabase/tests/$test.sql"
-          done
-          # The session removal rehearsal passed before the formal migration; verify the post-migration schema instead.
-          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/retired-sessions-regression.sql
-          test "$(psql -XAt -v ON_ERROR_STOP=1 -c "select count(*) from auth.users")" = 0
-          echo "PASS: isolated full Supabase migration replay and SQL regression"
-          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/session-inspection-phase-a-regression.sql
-          psql -X -v ON_ERROR_STOP=1 --single-transaction -f "$phase_b"
-          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/session-access-phase-b-regression.sql
-          echo "PASS: all formal migrations replayed through phase B"
-          psql -X -v ON_ERROR_STOP=1 --single-transaction -f "$phase_c"
-          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/cleanup-phase-c-regression.sql
-          psql -X -v ON_ERROR_STOP=1 --single-transaction -f "$phase_d"
-          psql -X -v ON_ERROR_STOP=1 -f supabase/ops/hold-health-check.sql
-          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/hold-monitoring-regression.sql
-          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/hold-reader-role-regression.sql
+          bash supabase/tests/replay-formal-migrations.sh
           TRADEGO_ISOLATED_REPLAY=1 node supabase/tests/hold-snapshot-integration.mjs
           TRADEGO_ISOLATED_REPLAY=1 node supabase/tests/hold-reader-connection.mjs
           TRADEGO_ISOLATED_REPLAY=1 node supabase/tests/financial-numeric-oracle.mjs
           echo "PASS: all formal migrations replayed through SQL-only Cron; HOLD read-only assertion"
-          test "$(psql -XAt -v ON_ERROR_STOP=1 -c 'select enabled from tradego_session_api.cleanup_control where singleton')" = f
           # Generate a correctly named migration using the pinned local CLI.
           # Keep the generated artifact out of the formal hosted migration history.
           (cd "$RUNNER_TEMP/tradego2-replay" && supabase migration new --help && supabase migration new atomic_workspace_snapshot)

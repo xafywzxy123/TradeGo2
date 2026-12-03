@@ -3,7 +3,7 @@ name: TradeGo 2.0 UI review (no deployment)
 on:
   push:
     branches: [feature/ui-44.9.1]
-    paths: ['web/**', '.github/workflows/tradego2-ui-review.yml', 'docs/release-candidate-45.8.1.md', 'docs/release-candidate-45.8.2-fix.md', 'docs/release-candidate-45.8.2-storage-fix.md']
+    paths: ['web/**', '.github/workflows/tradego2-ui-review.yml', 'docs/release-candidate-45.8.1.md', 'docs/release-candidate-45.8.2-fix.md', 'docs/release-candidate-45.8.2-storage-fix.md', 'docs/final-device-acceptance-44.9.9.26.md']
   workflow_dispatch:
 
 concurrency:
