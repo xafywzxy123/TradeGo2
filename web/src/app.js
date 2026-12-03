@@ -238,9 +238,12 @@ async function refresh() {
   if (version !== loadVersion || state.user?.id !== userId) return;
   offlineMode = localOnly;
   state.workspace = workspace;
-  if (!localOnly) {
-    syncedAt=new Date();
-    try { if(workspace.account)store.saveSnapshot(workspace); } catch { /* Online use remains available if local storage is full. */ }
+  if (!localOnly) syncedAt=new Date();
+  if(workspace.account) {
+    try {
+      if(!localOnly)store.saveSnapshot(workspace);
+      store.rememberJournal(state.mode);
+    } catch { /* Online use remains available if local storage is full. */ }
   }
   if (!workspace.cycles.some(c => c.id === state.cycle)) {
     state.cycle = (workspace.cycles.find(c => c.status === 'active') ?? workspace.cycles[0])?.id ?? null;
@@ -1334,7 +1337,7 @@ client.auth.onAuthStateChange((event, session) => {
     state.cycle = null;
     state.page = 'overview';
     state.dashboardRange='all';state.dashboardDay=null;pageScroll.clear();syncedAt=null;state.tradeSelected=null;state.tradePage=1;state.tradeSymbol=state.tradeDirection=state.tradeResult=state.tradeSearch=state.tradeFrom=state.tradeTo='';
-    state.mode='backtest';state.liveRange='month';state.liveKey=null;state.livePage=1;state.month=state.day=null;state.calendarMode='month';state.cashFilter='';
+    state.mode=next?storeFor(next.id).lastJournal():'backtest';state.liveRange='month';state.liveKey=null;state.livePage=1;state.month=state.day=null;state.calendarMode='month';state.cashFilter='';
     state.analyticsSymbol = '';
     state.analysisScope='cycle';state.analysisFrom=state.analysisTo=state.analysisDirection=state.analysisGroup='';state.analysisEquityCycle=null;
     if (dialog.open) dialog.close();

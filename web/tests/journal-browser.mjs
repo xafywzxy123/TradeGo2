@@ -28,7 +28,7 @@ const browser=await chromium.launch();
 try {
   const page=await browser.newPage({viewport:{width:390,height:844}});
   page.on('pageerror',error=>console.error('Browser error:',error.message));
-  await page.route('https://bdzujkqrlfaafpqapwbo.supabase.co/**',async route=>{
+  const routeCloud=async route=>{
     const request=route.request(),url=new URL(request.url());
     const send=json=>route.fulfill({json});
     if(url.pathname.endsWith('/token'))return send({access_token:token,refresh_token:'fixture',token_type:'bearer',expires_in:3600,expires_at:expiry,user});
@@ -63,7 +63,15 @@ try {
       }
     }
     return send([]);
-  });
+  };
+  await page.route('https://bdzujkqrlfaafpqapwbo.supabase.co/**',routeCloud);
+
+  async function login(device) {
+    await device.goto('http://127.0.0.1:4173/');
+    await device.getByLabel('邮箱').fill(user.email);
+    await device.getByLabel('密码',{exact:true}).fill('test-password');
+    await device.getByRole('button',{name:'登录',exact:true}).click();
+  }
 
   async function addTrade(pnl,date){
     await page.getByRole('button',{name:'新增交易 · 记一笔'}).click();
@@ -73,10 +81,7 @@ try {
     await page.getByRole('heading',{name:'交易详情',exact:true}).waitFor();
     await page.getByRole('button',{name:'关闭',exact:true}).click();
   }
-  await page.goto('http://127.0.0.1:4173/');
-  await page.getByLabel('邮箱').fill(user.email);
-  await page.getByLabel('密码',{exact:true}).fill('test-password');
-  await page.getByRole('button',{name:'登录',exact:true}).click();
+  await login(page);
   await page.getByText('99 / 100 笔',{exact:true}).waitFor();
   assert.equal(await page.locator('#backtest-archive').count(),0);
   await addTrade('1','2026-11-02T06:00');
@@ -132,5 +137,32 @@ try {
     await page.setViewportSize({width,height:844});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'live overview overflow at '+width);
   }
+  // Reopen the installed app offline and queue a live trade. A second device
+  // should see that trade exactly once when the first device reconnects.
+  await page.waitForFunction(()=>Boolean(navigator.serviceWorker.controller));
+  await page.context().setOffline(true);
+  await page.getByRole('heading',{name:'离线交易录入',exact:true}).waitFor();
+  await page.reload();
+  await page.getByRole('heading',{name:'离线交易录入',exact:true}).waitFor();
+  assert.equal(await page.locator('[data-journal="live"]').getAttribute('aria-pressed'),'true');
+  await page.locator('#offline-trade').click();
+  await page.getByLabel('最终净盈亏（USD）').fill('6');
+  await page.getByLabel('平仓时间 · UTC+2').fill('2026-12-03T09:00');
+  await page.getByRole('button',{name:'保存交易',exact:true}).click();
+  await page.getByRole('heading',{name:'待同步交易',exact:true}).waitFor();
+  await page.reload();
+  await page.getByRole('heading',{name:'待同步交易',exact:true}).waitFor();
+  const second=await browser.newPage({viewport:{width:820,height:1024}});
+  await second.route('https://bdzujkqrlfaafpqapwbo.supabase.co/**',routeCloud);
+  await login(second);
+  await second.locator('[data-journal="live"]').click();
+  await second.locator('.live-metrics .metric').last().getByText('$559.00',{exact:true}).waitFor();
+  await page.context().setOffline(false);
+  await page.locator('.live-metrics .metric').last().getByText('$565.00',{exact:true}).waitFor();
+  await second.getByRole('button',{name:'刷新',exact:true}).click();
+  await second.locator('.live-metrics .metric').last().getByText('$565.00',{exact:true}).waitFor();
+  assert.equal(liveRows.filter(trade=>trade.final_net_pnl==='6').length,1);
+  assert.equal(backtestRows.filter(trade=>trade.final_net_pnl==='6').length,0);
+  await second.close();
   console.log('PASS: manual seal at 100, cross-cycle calendar, live setup and isolated daily/monthly/yearly stats');
 }finally{await browser.close();}
