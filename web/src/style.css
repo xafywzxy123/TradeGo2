@@ -410,3 +410,22 @@ main[class^="page-"] { min-width: 0 }
   -webkit-line-clamp: 3;
   overflow: hidden;
 }
+
+.journal-tabs { flex: 0 0 auto; flex-wrap: nowrap }
+.journal-tabs button { min-width: 58px }
+.journal-start { max-width: 680px; display: block }
+.backtest-progress { display: grid; gap: 8px }
+.backtest-progress progress { width: 100%; accent-color: #44a0ff }
+.backtest-progress p, .live-period p { margin: 0 }
+.live-period label { max-width: 220px }
+.live-period .section-head { flex-wrap: wrap; gap: 8px }
+.trade-cycle-name { display: block; color: #aab5c6; grid-column: 1 / -1 }
+.page-analytics .analysis-details { grid-template-columns: minmax(0,1fr) }
+
+@media (max-width: 767px) {
+  .top-inner:has(.journal-tabs) { flex-wrap: wrap }
+  .journal-tabs { margin-left: auto }
+  .journal-tabs button { min-width: 44px }
+  .top-inner:has(.journal-tabs) .top-actions { margin-left: auto }
+  .live-metrics { grid-template-columns: repeat(2,minmax(0,1fr)) }
+}

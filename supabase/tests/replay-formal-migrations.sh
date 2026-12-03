@@ -49,6 +49,7 @@ for migration in supabase/migrations/*.sql; do
   case "$name" in
     "$phase_b") run_test session-access-phase-b-regression ;;
     "$phase_c") run_test cleanup-phase-c-regression ;;
+    *_backtest_and_live_journals.sql) run_test backtest-live-journals ;;
     "$phase_d")
       psql "${psql_args[@]}" -f supabase/ops/hold-health-check.sql
       run_test hold-monitoring-regression

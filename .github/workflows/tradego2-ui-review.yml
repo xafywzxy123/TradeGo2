@@ -2,7 +2,7 @@ name: TradeGo 2.0 UI review (no deployment)
 
 on:
   push:
-    branches: [feature/ui-44.9.1]
+    branches: [feature/ui-44.9.1, feature/backtest-live-journal]
     paths: ['web/**', '.github/workflows/tradego2-ui-review.yml', 'docs/release-candidate-45.8.1.md', 'docs/release-candidate-45.8.2-fix.md', 'docs/release-candidate-45.8.2-storage-fix.md', 'docs/final-device-acceptance-44.9.9.26.md']
   workflow_dispatch:
 
@@ -28,7 +28,7 @@ jobs:
           cache: npm
           cache-dependency-path: web/package-lock.json
       - run: npm ci --no-audit --no-fund
-      - run: node --test tests/offline.test.mjs tests/dashboard.test.mjs tests/analytics-view.test.mjs tests/calendar-view.test.mjs tests/financial-accuracy.test.mjs
+      - run: node --test tests/*.test.mjs
       - run: npm run build
       - run: node scripts/check-pwa.mjs
       - name: Install browser test runner
@@ -46,6 +46,7 @@ jobs:
           done
           node tests/auth-recovery-browser.mjs
           node tests/offline-browser.mjs
+          node tests/journal-browser.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: tradego2-ui-build

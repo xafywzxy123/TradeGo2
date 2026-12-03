@@ -55,6 +55,9 @@ try {
       }
       return send(user);
     }
+    if(url.pathname.endsWith('/rpc/my_tradego_journal'))return route.fulfill({
+      status:404,json:{code:'PGRST202',message:'Journal migration is absent in this compatibility fixture'}
+    });
     if(url.pathname.endsWith('/rpc/my_tradego_workspace_snapshot')){
       if(!atomicEnabled)return route.fulfill({status:404,json:{code:'PGRST202',message:'Could not find the function public.my_tradego_workspace_snapshot(p_include_details) in the schema cache'}});
       assert.equal(request.postDataJSON().p_include_details,false);atomicReads++;
@@ -475,21 +478,7 @@ try {
   }
   await page.setViewportSize({width:390,height:844});
   await page.getByRole('button',{name:'更多',exact:true}).click();
-  await page.getByRole('button',{name:'策略与标签',exact:true}).click();
-  assert.equal(await page.locator('.strategy-card').count(),2);
-  await page.locator('#library-search').fill('测试策略甲');
-  await page.locator('#library-search').press('Tab');
-  assert.equal(await page.locator('.strategy-card').count(),1);
-  await page.locator('#library-search').fill('');
-  await page.locator('#library-search').press('Tab');
-  await page.screenshot({path:'ui-screenshots/mobile-strategies.png',fullPage:true});
-  await page.locator('[data-library-mode="tags"]').click();
-  assert.equal(await page.locator('.tag-library-row').count(),2);
-  await page.locator('#library-status').selectOption('inactive');
-  assert.equal(await page.locator('.tag-library-row').count(),1);
-  await page.locator('#library-status').selectOption('all');
-  await page.screenshot({path:'ui-screenshots/mobile-tags.png',fullPage:true});
-  await page.getByRole('button',{name:'更多',exact:true}).click();
+  assert.equal(await page.getByRole('button',{name:'策略与标签',exact:true}).count(),0);
   await page.getByRole('button',{name:'资金管理',exact:true}).click();
   assert.equal(await page.locator('.funds-hero .capital-total').textContent(),'$130.00');
   assert.equal(await page.locator('.cycle-history-row').count(),1);
@@ -569,7 +558,7 @@ try {
   // Every navigation destination at each supported width, including compact More.
   for(const width of [320,390,820,1280]){
     await page.setViewportSize({width,height:844});
-    for(const dest of ['overview','trades','analytics','calendar','library','funds','reports','settings']){
+    for(const dest of ['overview','trades','analytics','calendar','funds','reports','settings']){
       const target=page.locator('nav [data-page="'+dest+'"]');
       if(!(await target.isVisible()))await page.locator('#more-nav').click();
       await target.click();
@@ -579,17 +568,13 @@ try {
       // Only actionable controls; descriptive text about disabled features is allowed.
       const controls=await page.locator('main').getByRole('button').allTextContents();
       for(const label of controls)assert.ok(!/PDF|生成并下载|草稿箱|批量导入|导入交易|自动备份|手动备份|恢复备份|交易时段|亚洲盘|欧洲盘|美国盘|导出\s*(Excel|CSV|JSON)|注销账户|双重验证|回收站/i.test(label),'retired control on '+dest+': '+label);
-      if(dest==='library'){
-        await page.locator('[data-library-mode="tags"]').click();
-        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'tags overflow at '+width);
-        await page.locator('[data-library-mode="strategies"]').click();
-      }
+
     }
   }
   await page.setViewportSize({width:390,height:844});
   await page.locator('#more-nav').click();
   await page.getByRole('button',{name:'数据中心',exact:true}).click();
-  console.log('PASS: all eight navigation destinations and both library views at 320/390/820/1280 widths');
+  console.log('PASS: all seven navigation destinations at 320/390/820/1280 widths');
   assert.equal(await page.locator('.data-metrics .metric').count(),3);
   await page.screenshot({path:'ui-screenshots/mobile-data-center.png',fullPage:true});
   for(const width of [320,820,1280]){

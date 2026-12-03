@@ -23,7 +23,7 @@ test('queue persists independently per account and snapshot excludes trading his
   first.put(entry('id-1'));
   const reopened = offlineStore(storage, 'owner');
   assert.deepEqual(reopened.list(), [entry('id-1')]);
-  assert.deepEqual(reopened.snapshot(), {account:{id:'a'},cycles:[],strategies:[]});
+  assert.deepEqual(reopened.snapshot(), {account:{id:'a'},cycles:[],counts:{}});
   assert.deepEqual(offlineStore(storage, 'other').list(), []);
   assert.equal(offlineStore(storage, 'other').snapshot(), null);
   first.clearSnapshot();
@@ -138,7 +138,7 @@ test('stop history chronological display is separate from initial risk',()=>{
 
 test('manual synced snapshot cleanup never deletes queues, auth, other account or unrelated keys',()=>{
  const storage=memoryStorage(),first=offlineStore(storage,'owner'),other=offlineStore(storage,'other');
- first.saveSnapshot({account:{id:'a'},cycles:[],strategies:[]});other.saveSnapshot({account:{id:'b'},cycles:[],strategies:[]});
+ first.saveSnapshot({account:{id:'a'},cycles:[],counts:{}});other.saveSnapshot({account:{id:'b'},cycles:[],strategies:[]});
  storage.setItem('sb-auth-token','fixture');storage.setItem('image-pending','fixture');
  first.put(entry('pending'));
  assert.throws(()=>first.clearSyncedSnapshot(),/待同步/);

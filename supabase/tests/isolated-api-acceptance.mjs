@@ -56,6 +56,38 @@ try{
  ok(await b.auth.signOut({scope:'local'}),'device B local logout');
  assert.equal((await read(a)).review_notes,'device B','device A affected by local logout');
  console.log('PASS: isolated real Auth/PostgREST independent sessions, cloud read/edit, stale conflict, account isolation and local logout');
+ const journalProbe=await a.rpc('my_tradego_journal',{p_mode:'backtest'});
+ if(!journalProbe.error){
+   const email='tg-journal-'+randomBytes(10).toString('hex')+'@example.invalid';
+   const password=randomBytes(32).toString('hex')+'Aa1!';
+   const {user:journalUser}=ok(await admin.auth.admin.createUser({email,password,email_confirm:true}),'create journal owner');
+   const firstDevice=make(key),secondDevice=make(key);
+   clients.push(firstDevice,secondDevice);
+   const fixture={email,password,id:journalUser.id};
+   await login(firstDevice,fixture);
+   await login(secondDevice,fixture);
+   const {snapshot:{account:journalAccount}}=ok(await firstDevice.rpc('my_tradego_journal',{p_mode:'backtest'}),'journal snapshot');
+   const journalCycle=ok(await firstDevice.rpc('create_trading_cycle',{
+     p_account_id:journalAccount.id,p_capital_mode:'reset',p_initial_capital:100,p_trade_limit:100
+   }),'open backtest');
+   const order={account_id:journalAccount.id,cycle_id:journalCycle.id,symbol_code:'XAUUSD',
+     direction:'long',closed_at:'2026-11-29T00:00:00Z',final_net_pnl:1};
+   ok(await firstDevice.from('trades').insert(Array.from({length:99},()=>({...order,id:randomUUID()}))),'fill 99 backtest records');
+   const parallel=await Promise.all([
+     firstDevice.from('trades').insert({...order,id:randomUUID()}),
+     secondDevice.from('trades').insert({...order,id:randomUUID()})
+   ]);
+   assert.equal(parallel.filter(result=>!result.error).length,1);
+   assert.equal(parallel.find(result=>result.error).error.code,'TG101');
+   const {snapshot}=ok(await secondDevice.rpc('my_tradego_journal',{p_mode:'backtest'}),'read capped backtest');
+   assert.equal(snapshot.trades.length,100);
+   assert.equal(snapshot.cycles[0].status,'active');
+   const sealed=ok(await secondDevice.rpc('archive_trading_cycle',{p_cycle_id:journalCycle.id}),'seal at 100');
+   assert.equal(Number(sealed.ending_capital),200);
+   console.log('PASS: concurrent PostgREST writes cannot exceed the 100-trade backtest cap');
+ }else{
+   assert.equal(journalProbe.error.code,'PGRST202','unexpected journal endpoint error');
+ }
  if(process.env.TRADEGO_SESSION_CANDIDATE==='1'){
    await login(b,fixtures[0]);
    const sessions=ok(await a.rpc('list_my_login_sessions'),'own sessions');

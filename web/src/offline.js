@@ -2,27 +2,37 @@
 export function offlineStore(storage, userId) {
   const prefix = 'tradego2:offline:' + userId + ':';
   const tradePrefix = prefix + 'trade:';
+  const deferredPrefix=prefix+'deferred:';
   const read = key => JSON.parse(storage.getItem(key) ?? 'null');
+  const snapshotKeys = [prefix + 'workspace', prefix + 'workspace:live'];
+  const snapshotKey = mode => snapshotKeys[mode === 'live' ? 1 : 0];
   return {
-    snapshot: () => read(prefix + 'workspace'),
+    snapshot: mode => read(snapshotKey(mode)),
     saveSnapshot: workspace => {
-      const { account, cycles, strategies } = workspace;
-      storage.setItem(prefix + 'workspace', JSON.stringify({ account, cycles, strategies }));
+      const { account, cycles, trades } = workspace;
+      const activeIds = new Set(cycles.filter(cycle => cycle.status === 'active' && cycle.backtest_trade_target).map(cycle => cycle.id));
+      const counts = Object.fromEntries([...activeIds].map(id => [id, 0]));
+      for (const trade of trades ?? []) if (!trade.deleted_at && activeIds.has(trade.cycle_id)) counts[trade.cycle_id]++;
+      storage.setItem(snapshotKey(account.journal_mode), JSON.stringify({ account, cycles, counts }));
     },
-    clearSnapshot: () => storage.removeItem(prefix + 'workspace'),
+    clearSnapshot: () => snapshotKeys.forEach(key => storage.removeItem(key)),
     // Only this account's regenerable, server-confirmed metadata snapshot.
     // Never touch auth, queues, other accounts, service workers or image data.
     clearSyncedSnapshot: () => {
       if(Object.keys(storage).some(key=>key.startsWith(tradePrefix)))throw new Error('存在待同步交易，请同步成功后再清理。');
-      const key=prefix+'workspace';
-      const existed=storage.getItem(key)!==null;
-      storage.removeItem(key);
+      const existed=snapshotKeys.some(key=>storage.getItem(key)!==null);
+      snapshotKeys.forEach(key=>storage.removeItem(key));
       return existed;
     },
     list: () => Object.keys(storage).filter(key => key.startsWith(tradePrefix))
       .map(read).filter(Boolean).sort((a, b) => a.queuedAt.localeCompare(b.queuedAt)),
     put: entry => storage.setItem(tradePrefix + entry.id, JSON.stringify(entry)),
-    remove: id => storage.removeItem(tradePrefix + id),
+    defer: id => storage.setItem(deferredPrefix+id,'true'),
+    isDeferred: id => storage.getItem(deferredPrefix+id)==='true',
+    remove: id => {
+      storage.removeItem(tradePrefix+id);
+      storage.removeItem(deferredPrefix+id);
+    },
   };
 }
 
