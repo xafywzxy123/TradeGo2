@@ -8,6 +8,7 @@ import {sparkSamples} from './chart-samples.js';
 import { stopTimeline, stopPayload } from './stop-history.js';
 import { journalNoteFields, reviewPayload } from './review.js';
 import { tradePriceMovement } from './trade-price-movement.js';
+import { winningRatio, winningRatios, ratioText } from './winning-ratio.js';
 import { averageHoldingDuration, formatHoldingDuration, holdingDuration } from './holding-duration.js';
 import { offlineStore, syncQueuedTrades, assertCycleSealReady } from './offline.js';
 import { bindPwaControls, pwaControls, checkAppUpdate } from './install.js';
@@ -325,14 +326,15 @@ function renderCycleComparison(cycles,trades) {
   }
   const rows=archives.map(cycle=>{
     const trades=byCycle.get(cycle.id)??[];
-    const stats=tradeStatistics(trades),sequence=chronologyStats(trades);
+    const stats=tradeStatistics(trades),sequence=chronologyStats(trades),ratios=winningRatios(trades);
     return '<tr><th scope="row">'+html(title(cycle))+'</th><td>'+trades.length+'</td><td class="'+pnlTone(stats.net)+'">'+money(stats.net)+'</td>'+
       '<td>'+rateText(stats.winRate)+'</td><td>'+pfText(stats.profitFactor)+'</td><td>'+(stats.meanR?.toFixed(2)??'—')+'</td>'+
+      '<td>'+ratioText(ratios.mean)+'</td><td>'+ratioText(ratios.max)+'</td><td>'+ratioText(ratios.median)+'</td><td>'+ratios.count+'</td>'+
       '<td>'+(stats.expectancy==null?'—':money(stats.expectancy))+'</td><td>'+(trades.length?money(stats.drawdown):'—')+'</td>'+
       '<td>'+(sequence.longestLoss??'—')+'</td><td><button class="row-action" data-history-cycle="'+html(cycle.id)+'">查看</button></td></tr>';
   });
   return '<section class="card"><h2>已封存周期对比</h2><div class="table-wrap"><table><thead><tr>'+
-    '<th>周期</th><th>笔数</th><th>净盈亏</th><th>胜率</th><th>PF</th><th>平均 R</th><th>每笔平均盈亏</th><th>最大回撤</th><th>最长连亏</th><th>操作</th>'+
+    '<th>周期</th><th>笔数</th><th>净盈亏</th><th>胜率</th><th>PF</th><th>平均 R</th><th>平均实际盈亏比</th><th>最大实际盈亏比</th><th>实际盈亏比中位数</th><th>有效盈利单</th><th>每笔平均盈亏</th><th>最大回撤</th><th>最长连亏</th><th>操作</th>'+
     '</tr></thead><tbody>'+rows.join('')+'</tbody></table></div></section>';
 }
 
@@ -363,6 +365,7 @@ function renderLiveOverview(today,cycle,trades,flows,points) {
       ['胜率',rateText(metrics.winRate)],['PF',pfText(metrics.profitFactor)],['平均 R',metrics.meanR?.toFixed(2)??'—'],
       ['最大回撤',rows.length?money(metrics.drawdown):'—','negative'],['净资金流水',money(netFlow),pnlTone(netFlow)],
       ['平均持仓时间',formatHoldingDuration(holding.duration),'','',{caption:holding.durationCount+' / '+rows.length+' 笔有效'}],
+      ...ratioCards(rows,metrics.wins),
       ['实盘当前权益',money(points.at(-1).equity)]],'live-metrics')+
     '<div class="analysis-curve-grid"><section class="card"><h2>交易盈亏曲线</h2><p class="muted">所选期间累计净盈亏</p>'+trendSvg(periodPnl,'pnl',{label:'累计净盈亏曲线'})+
     '</section><section class="card"><h2>资金变化曲线</h2><p class="muted">含资金流水</p>'+trendSvg(chart,'equity',{label:'资金变化曲线'})+
@@ -417,6 +420,12 @@ const rateText = n => n==null?'—':(100*n).toFixed(1)+'%';
 function winEvidence(stats,count){
   return {caption:stats.wins+' / '+count+' 笔盈利',progress:stats.winRate};
 }
+function ratioCards(trades,wins,full=false){
+  const r=winningRatios(trades);
+  const cards=[['平均实际盈亏比',ratioText(r.mean),'','',{caption:r.count+' / '+wins+' 笔盈利单有效'}]];
+  if(full)cards.push(['最大实际盈亏比',ratioText(r.max)],['实际盈亏比中位数',ratioText(r.median)],['有效盈利单',r.count+' 笔','','',{caption:'净盈利 ÷ 初始风险，逐笔计算'}]);
+  return cards;
+}
 function metricCards(rows,extra='') {
   return '<div class="metrics '+extra+'">'+rows.map(([label,value,tone='',icon='',evidence=null])=>{
     const rate=evidence?.progress;
@@ -441,7 +450,7 @@ function renderTable(trades, emptyText = '这个周期还没有交易', full=fal
     <th>净盈亏 (USD)</th><th>R 值</th><th>结果</th><th>操作</th></tr></thead><tbody>${trades.map(t => `<tr role="row" class="trade-row ${full&&state.tradeSelected===t.id?'selected-trade':''}">
     <td role="cell" class="trade-symbol"><span class="symbol-icon symbol-${html(t.symbol_code)}" aria-hidden="true">${symbolMark(t.symbol_code)}</span><strong>${html(t.symbol_code)}</strong>${cycleNames?'<small class="trade-cycle-name">'+html(cycleNames.get(t.cycle_id))+'</small>':''}</td>
     <td role="cell" class="trade-direction"><span class="pill ${t.direction==='long'?'positive':'negative'}">${t.direction === 'long' ? '做多' : '做空'}</span></td>
-    <td role="cell" class="trade-time"><small>${dateText(t.opened_at)}</small><small>→ ${dateText(t.closed_at)}</small><small>持仓 ${formatHoldingDuration(holdingDuration(t))}</small>${full&&(t.review_notes||t.entry_reason)?`<small class="trade-note">${html(t.review_notes||t.entry_reason)}</small>`:''}</td>
+    <td role="cell" class="trade-time"><small>${dateText(t.opened_at)}</small><small>→ ${dateText(t.closed_at)}</small><small>持仓 ${formatHoldingDuration(holdingDuration(t))}</small><small>实际盈亏比 ${ratioText(winningRatio(t))}</small>${full&&(t.review_notes||t.entry_reason)?`<small class="trade-note">${html(t.review_notes||t.entry_reason)}</small>`:''}</td>
     ${full?`<td class="desktop-price">${html(t.open_price??'—')}</td><td class="desktop-price">${html(t.close_price??'—')}</td><td class="desktop-price">${html(t.quantity??'—')} ${html(t.quantity_unit??'')}</td>`:''}<td role="cell" class="trade-pnl ${pnlTone(t.final_net_pnl)}"><strong>${money(t.final_net_pnl)}</strong><small class="trade-currency" aria-hidden="true">USD</small></td>
     <td role="cell" class="trade-r"><small>R</small> <b>${t.r_multiple == null ? '—' : Number(t.r_multiple).toFixed(2)}</b></td>
     <td role="cell" class="trade-result"><span class="pill ${pnlTone(t.final_net_pnl)}">${resultName(t.final_net_pnl)}</span></td>
@@ -738,6 +747,7 @@ function renderDashboard(cycle,account,live,flows,points,metric,rows){
  const undated=live.filter(t=>!t.closed_at);
  const chronological=chronologyStats(live,{initial:cycle?.initial_capital??null,completeCycle:Boolean(cycle)});
  const holding=averageHoldingDuration(live);
+ const ratios=winningRatios(live);
  const optionalMoney=value=>value==null?'—':money(value);
  const rangeButtons=Object.entries({week:'1周',month:'1月',quarter:'3月',all:'全部'}).map(([id,label])=>`<button type="button" data-dash-range="${id}" aria-pressed="${state.dashboardRange===id}">${label}</button>`).join('');
  return `<section class="card capital-hero"><div class="section-head"><h2>账户资金 · USD</h2><span class="muted">${cycle?.status==='archived'?'已封存':'所选周期'}</span></div>
@@ -756,7 +766,7 @@ function renderDashboard(cycle,account,live,flows,points,metric,rows){
  ${selected?`<section class="card"><div class="section-head"><h2>${selected.day} 当日交易</h2><span class="muted">${selected.trades.length} 笔</span></div>${renderTable(selected.trades,'当天没有交易（仅资金流水）')}</section>`:''}
  </div><aside class="dashboard-side">${renderDistribution(live)}${renderSymbolBreakdown(live)}</aside></div>
  <div class="dashboard-bottom"><section class="card recent-trades"><div class="section-head"><h2>最近交易</h2><button class="text-link" data-page="trades">查看全部 →</button></div>${renderTable(latest)}</section>
- <section class="card key-stats"><div class="section-head"><h2>关键统计</h2></div><ul class="catalog"><li><span>平均持仓时间 <small class="muted">（${holding.durationCount} / ${live.length} 笔有效）</small></span><strong>${formatHoldingDuration(holding.duration)}</strong></li><li><span>平均每笔盈亏</span><strong class="${pnlTone(metric.expectancy)}">${optionalMoney(metric.expectancy)}</strong></li><li><span>平均盈利交易</span><strong class="positive">${optionalMoney(metric.averageWin)}</strong></li><li><span>平均亏损交易</span><strong class="negative">${metric.averageLoss==null?'—':money(-metric.averageLoss)}</strong></li><li><span>平均 R</span><strong>${metric.meanR?.toFixed(2)??'—'}</strong></li><li><span>盈亏比</span><strong>${metric.payoffRatio==null?'—':metric.payoffRatio.toFixed(2)+':1'}</strong></li><li><span>最长连亏</span><strong>${chronological.longestLoss==null?'—':chronological.longestLoss+' 笔'}</strong></li><li><span>有效 R 样本</span><strong>${chronological.rCount} / ${live.length}</strong></li><li><span>最大回撤比例（候选口径）</span><strong>${percentText(chronological.maxDrawdownRate)}</strong></li></ul><p class="muted chart-note">${chronological.percentReason?html(chronologyReason(chronological.percentReason))+'，不计算比例。':'初始资金＋累计净盈亏，不含资金流水；按逐笔历史峰值计算。'}</p></section></div>`;
+ <section class="card key-stats"><div class="section-head"><h2>关键统计</h2></div><ul class="catalog"><li><span>平均持仓时间 <small class="muted">（${holding.durationCount} / ${live.length} 笔有效）</small></span><strong>${formatHoldingDuration(holding.duration)}</strong></li><li><span>平均每笔盈亏</span><strong class="${pnlTone(metric.expectancy)}">${optionalMoney(metric.expectancy)}</strong></li><li><span>平均盈利交易</span><strong class="positive">${optionalMoney(metric.averageWin)}</strong></li><li><span>平均亏损交易</span><strong class="negative">${metric.averageLoss==null?'—':money(-metric.averageLoss)}</strong></li><li><span>平均 R</span><strong>${metric.meanR?.toFixed(2)??'—'}</strong></li><li><span>平均实际盈亏比 <small class="muted">（${ratios.count} / ${metric.wins} 笔盈利单有效）</small></span><strong>${ratioText(ratios.mean)}</strong></li><li><span>均盈／均亏</span><strong>${metric.payoffRatio==null?'—':metric.payoffRatio.toFixed(2)+':1'}</strong></li><li><span>最长连亏</span><strong>${chronological.longestLoss==null?'—':chronological.longestLoss+' 笔'}</strong></li><li><span>有效 R 样本</span><strong>${chronological.rCount} / ${live.length}</strong></li><li><span>最大回撤比例（候选口径）</span><strong>${percentText(chronological.maxDrawdownRate)}</strong></li></ul><p class="muted chart-note">${chronological.percentReason?html(chronologyReason(chronological.percentReason))+'，不计算比例。':'初始资金＋累计净盈亏，不含资金流水；按逐笔历史峰值计算。'}</p></section></div>`;
 }
 function sparkline(values){
  const {samples,min,max}=sparkSamples(values),span=max-min||1;
@@ -817,7 +827,7 @@ function renderAnalytics(trades,equityCycles,equityCycle,equityRows,equityUndate
  (state.analysisScope==='date'?'<div class="fields analysis-dates"><label>开始日期 · UTC+2<input type="date" id="analysis-from" value="'+html(state.analysisFrom)+'"></label><label>结束日期 · UTC+2<input type="date" id="analysis-to" value="'+html(state.analysisTo)+'"></label></div><p class="muted chart-note">'+(state.analysisFrom&&state.analysisTo&&state.analysisFrom>state.analysisTo?'开始日期晚于结束日期，请调整。':'按平仓日期筛选；未填写日期表示不限制该端。')+'</p>':'')+
  '<button id="analysis-reset" class="text-link">重置筛选</button></section>';
  const cardMetrics=metricCards([['净盈亏 (USD)',money(summary.net),pnlTone(summary.net),'↗'],['胜率',rateText(summary.winRate),'','◉',winEvidence(summary,trades.length)],['PF',pfText(summary.profitFactor),'','∑'],['最大回撤 (USD)',trades.length?money(summary.drawdown):'—',summary.drawdown>0?'negative':'','↘'],['平均每笔盈亏',opt(summary.expectancy),pnlTone(summary.expectancy),'◎'],['平均 R 值',summary.meanR?.toFixed(2)??'—','','◇']],'analysis-kpis');
- const extra=metricCards([['总交易',trades.length],['平均盈利',opt(summary.averageWin),'positive'],['平均亏损',summary.averageLoss==null?'—':money(-summary.averageLoss),'negative'],['盈亏比',summary.payoffRatio==null?'—':summary.payoffRatio.toFixed(2)+':1']],'analysis-extra');
+ const extra=metricCards([['总交易',trades.length],['平均盈利',opt(summary.averageWin),'positive'],['平均亏损',summary.averageLoss==null?'—':money(-summary.averageLoss),'negative'],['均盈／均亏',summary.payoffRatio==null?'—':summary.payoffRatio.toFixed(2)+':1'],...ratioCards(trades,summary.wins,true)],'analysis-extra');
  const nav='<div class="analysis-jumps" aria-label="分析区域">'+[['analysis-overview','概览'],['analysis-symbols','品种分析'],['analysis-behavior','交易行为']].map(([id,label])=>'<button data-analysis-jump="'+id+'">'+label+'</button>').join('')+'</div>';
  const period='<div class="range-tabs analysis-period-tabs">'+Object.entries({day:'按日',week:'按周',month:'按月',year:'按年'}).map(([id,label])=>'<button type="button" data-analysis-period="'+id+'" aria-pressed="'+(state.period===id)+'">'+label+'</button>').join('')+'</div>';
  const groupSelector=groups.length?'<label class="chart-day-label">查看对应交易<select id="analysis-group-select"><option value="">选择分组</option>'+groups.map(g=>'<option value="'+html(g.key)+'" '+(state.analysisGroup===g.key?'selected':'')+'>'+html(g.key)+' · '+g.count+'笔</option>').join('')+'</select></label><div class="analysis-group-buttons">'+groups.map(g=>'<button data-analysis-group="'+html(g.key)+'" aria-pressed="'+(state.analysisGroup===g.key)+'">'+html(g.key)+'<strong class="'+pnlTone(g.net)+'">'+money(g.net)+'</strong></button>').join('')+'</div>':'';
@@ -837,7 +847,7 @@ function renderSymbolBreakdown(trades) {
     <p class="muted">跟随当前统计筛选，每笔交易仅计入一个品种。</p>
     ${groups.length ? `<ul class="catalog">${groups.map(g => `<li><div><strong>${html(g.symbol)}</strong>
       <p class="muted">${g.count} 笔 · 胜率 ${g.winRate == null ? '—' : (100*g.winRate).toFixed(1)+'%'} · PF ${g.profitFactor === Infinity ? '∞' : g.profitFactor?.toFixed(2) ?? '—'}</p>
-      <p class="muted">盈亏比 ${g.payoffRatio == null ? '—' : g.payoffRatio.toFixed(2)+':1'} · 平均 R ${g.meanR?.toFixed(2) ?? '—'} · 最大回撤 ${money(g.drawdown)}</p>
+      <p class="muted">平均实际盈亏比 ${ratioText(winningRatios(trades.filter(t=>t.symbol_code===g.symbol)).mean)} · 均盈／均亏 ${g.payoffRatio == null ? '—' : g.payoffRatio.toFixed(2)+':1'} · 平均 R ${g.meanR?.toFixed(2) ?? '—'} · 最大回撤 ${money(g.drawdown)}</p>
       </div><strong class="${g.net > 0 ? 'positive' : g.net < 0 ? 'negative' : ''}">${money(g.net)}</strong></li>`).join('')}</ul>` : '<div class="empty">暂无品种统计</div>'}</section>`;
 }
 
@@ -1187,7 +1197,7 @@ function tradeSummary(trade){
     <span class="pill ${trade.direction==='long'?'positive':'negative'}">${trade.direction==='long'?'做多':'做空'}</span></div>
     <div class="detail-pnl ${pnlTone(trade.final_net_pnl)}">${money(trade.final_net_pnl)} <small>USD</small></div>
     ${displayFields([['开仓时间 · UTC+2',dateText(trade.opened_at)],['平仓时间 · UTC+2',dateText(trade.closed_at)],['持仓时间',formatHoldingDuration(holdingDuration(trade))],['开仓价',trade.open_price],['平仓价',trade.close_price],
-      ...movement,['仓位',trade.quantity==null?'—':trade.quantity+' '+(trade.quantity_unit??'')],['R 值',trade.r_multiple==null?'—':Number(trade.r_multiple).toFixed(2)]])}
+      ...movement,['初始风险（USD）',trade.initial_risk_amount==null?'—':money(trade.initial_risk_amount)],['实际盈亏比',ratioText(winningRatio(trade))],['仓位',trade.quantity==null?'—':trade.quantity+' '+(trade.quantity_unit??'')],['R 值',trade.r_multiple==null?'—':Number(trade.r_multiple).toFixed(2)]])}
   </div>`;
 }
 function tradeNotes(trade, editable = false){
@@ -1204,7 +1214,7 @@ function tradeDetail(trade){
  const active=state.workspace.cycles.some(c=>c.id===trade.cycle_id&&c.status==='active');
  const readOnly=`<section class="editor-section">${tradeSummary(trade)}</section>
  <div class="detail-actions detail-top-actions">${active?'<button type="button" id="edit-trade" class="primary">编辑交易</button><button type="button" id="again-trade">再记一笔</button>':'<span class="muted">已封存 · 只读</span>'}</div>
- <details><summary>风险与止损</summary>${displayFields([['初始风险（USD）',trade.initial_risk_amount==null?'—':money(trade.initial_risk_amount)],['初始风险比例',trade.initial_risk_pct==null?'—':trade.initial_risk_pct+'%'],['初始止损价',trade.initial_stop_price],['最终止损价',trade.final_stop_price],['计划盈亏比',trade.planned_rr]])}</details>
+ <details><summary>风险与止损</summary>${displayFields([['初始风险比例',trade.initial_risk_pct==null?'—':trade.initial_risk_pct+'%'],['初始止损价',trade.initial_stop_price],['最终止损价',trade.final_stop_price],['计划盈亏比',trade.planned_rr]])}</details>
  <details id="trade-stops"><summary>移动止损历史</summary><div class="stop-list"></div>${active?`<div class="stop-editor"><label>移动后止损价格<input type="number" step="any" data-stop-price></label><label>移动时间 · UTC+2<input type="datetime-local" data-stop-time></label><label>移动原因（选填）<textarea maxlength="500" data-stop-note rows="2"></textarea></label><button type="button" data-stop-save>新增止损记录</button><button type="button" data-stop-cancel>清空输入</button></div>`:''}<p role="status"></p></details>
  <details id="trade-images"><summary>交易截图</summary><div class="images"></div><p role="status"></p></details>
  ${tradeNotes(trade)}
@@ -1250,6 +1260,7 @@ function tradeEditor(trade) {
     </div></section>
     <details class="journal-risk"><summary>风险与止损（选填）</summary><div class="fields">
       ${input('initial_risk_amount', '初始风险（USD）', '0.01', 'min="0.01"')}
+      <div class="ratio-preview" role="status">实际盈亏比 <output name="winning_ratio">—</output> · 仅盈利单，按初始风险计算</div>
       ${input('initial_stop_price','初始止损价','any','min="0.00000001"')}
       ${input('final_stop_price','最终止损价','any','min="0.00000001"')}
       ${input('initial_risk_pct','初始风险比例（%）','0.0001','min="0.0001" max="100"')}
@@ -1314,6 +1325,19 @@ function tradeEditor(trade) {
   updateMovement();
   const openedInput = form.elements.opened_at;
   const closedInput = form.elements.closed_at;
+  const updateRatio=()=>{
+    const {final_net_pnl,initial_risk_amount,winning_ratio}=form.elements;
+    winning_ratio.value='—';
+    if(!final_net_pnl.value || !initial_risk_amount.value ||
+       !final_net_pnl.validity.valid || !initial_risk_amount.validity.valid)return;
+    try{
+      winning_ratio.value=ratioText(winningRatio({final_net_pnl:final_net_pnl.value,initial_risk_amount:initial_risk_amount.value}));
+    }catch(error){
+      if(!(error instanceof FinancialDataError))throw error;
+    }
+  };
+  for(const key of ['final_net_pnl','initial_risk_amount'])form.elements[key].addEventListener('input',updateRatio);
+  updateRatio();
   const holdingOutput = form.elements.holding_duration;
   const updateHolding = () => {
     const duration = holdingDuration({

@@ -384,7 +384,8 @@ try {
   assert.ok((await page.locator('#sequence-quality').textContent()).includes('平仓时间完全相同'),'tied close fixture must not fabricate streaks');
   await page.locator('.analysis-details').waitFor();
   assert.equal(await page.locator('.analysis-kpis .metric').count(),6);
-  assert.equal(await page.locator('.analysis-extra .metric').count(),4);
+  assert.equal(await page.locator('.analysis-extra .metric').count(),8);
+  assert.equal(await page.locator('.analysis-extra .metric').filter({hasText:'平均实际盈亏比'}).locator('strong').textContent(),'—');
   assert.equal(await page.locator('#sequence-quality .chronology-metrics .metric').count(),6);
   await page.locator('#analysis-symbol').selectOption('BTCUSD');
   assert.equal(await page.locator('.analysis-kpis .metric').first().locator('strong').textContent(),'-$5.00');

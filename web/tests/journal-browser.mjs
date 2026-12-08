@@ -76,12 +76,18 @@ try {
   async function addTrade(pnl,date,opened,duration){
     await page.getByRole('button',{name:'新增交易 · 记一笔'}).click();
     await page.getByLabel('最终净盈亏（USD）').fill(pnl);
+    await page.locator('.journal-risk summary').click();
+    await page.locator('input[name="initial_risk_amount"]').fill('5');
+    const expected=Number(pnl)>0?(Number(pnl)/5).toFixed(2)+':1':'—';
+    await page.locator('input[name="final_stop_price"]').fill('10');
+    assert.equal(await page.locator('output[name="winning_ratio"]').textContent(),expected);
     await page.getByLabel('平仓时间 · UTC+2').fill(date);
     if(opened)await page.getByLabel('开仓时间 · UTC+2').fill(opened);
     assert.equal(await page.locator('.holding-preview output').textContent(),duration??'—');
     await page.getByRole('button',{name:'保存交易',exact:true}).click();
     await page.getByRole('heading',{name:'交易详情',exact:true}).waitFor();
     assert.equal(await page.locator('#editor dt').getByText('持仓时间',{exact:true}).locator('..').locator('dd').textContent(),duration??'—');
+    assert.equal(await page.locator('#editor dt').getByText('实际盈亏比',{exact:true}).locator('..').locator('dd').textContent(),expected);
     await page.getByRole('button',{name:'关闭',exact:true}).click();
   }
   await login(page);
@@ -91,6 +97,7 @@ try {
   await page.getByText('100 / 100 笔',{exact:true}).waitFor();
   assert.equal(await page.locator('.key-stats li').filter({hasText:'平均持仓时间'}).locator('strong').textContent(),'6 小时 30 分');
   assert.equal(await page.locator('#new-trade').count(),0);
+  assert.equal(await page.locator('.key-stats li').filter({hasText:'平均实际盈亏比'}).locator('strong').textContent(),'0.20:1');
   await page.locator('#backtest-archive').click();
   await page.getByLabel('我已确认其他设备没有待同步交易').check();
   await page.getByRole('button',{name:'确认封存',exact:true}).click();
@@ -134,6 +141,9 @@ try {
   assert.equal(await page.locator('.live-metrics .metric').nth(1).locator('strong').textContent(),'-$6.00');
   assert.equal(await page.locator('.live-metrics .metric').filter({hasText:'平均持仓时间'}).locator('strong').textContent(),'30 分');
   await page.getByRole('button',{name:'分析',exact:true}).click();
+  assert.equal(await page.locator('.analysis-extra .metric').filter({hasText:'平均实际盈亏比'}).locator('strong').textContent(),'2.90:1');
+  assert.equal(await page.locator('.analysis-extra .metric').filter({hasText:'最大实际盈亏比'}).locator('strong').textContent(),'5.00:1');
+  assert.equal(await page.locator('.analysis-extra .metric').filter({hasText:'实际盈亏比中位数'}).locator('strong').textContent(),'2.90:1');
   assert.equal(await page.locator('#analysis-behavior .metric').filter({hasText:'平均持仓时间'}).locator('strong').textContent(),'1 小时 15 分');
   await page.getByRole('button',{name:'首页',exact:true}).click();
   const cashChart=page.getByRole('img',{name:'资金变化曲线',exact:true});

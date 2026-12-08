@@ -37,3 +37,18 @@ test('holding time uses elapsed time and averages valid trades, including zero d
  assert.equal(formatHoldingDuration(0),'0 秒');
  assert.equal(formatHoldingDuration(null),'—');
 });
+
+import {winningRatio,winningRatios,ratioText} from '../src/winning-ratio.js';
+test('winning ratios use original risk, ignore stops, losses and incomplete samples',()=>{
+ const trade=(final_net_pnl,initial_risk_amount)=>({final_net_pnl,initial_risk_amount});
+ const win={...trade('15.00','5.00'),final_stop_price:200,planned_rr:9,r_multiple:0};
+ assert.equal(ratioText(winningRatio(win)),'3.00:1');
+ const invalid=[trade(-1,5),trade(0,5),trade(1,null),trade(2,0),trade(3,-1),{...win,deleted_at:'2026-12-01'}];
+ assert.deepEqual(winningRatios(invalid),{count:0,mean:null,median:null,max:null});
+ assert.deepEqual(winningRatios([...invalid,win,trade(25,10),trade(2.5,5),trade(50,10)]),
+   {count:4,mean:2.75,median:2.75,max:5});
+ assert.deepEqual(winningRatios([1,1,1,2,20].map(n=>trade(n,1))),{count:5,mean:5,median:1,max:20});
+ assert.equal(ratioText(winningRatios([trade(1,3),trade(2,3)]).mean),'0.50:1');
+ assert.equal(ratioText(winningRatio(trade(201,200))),'1.01:1');
+ assert.equal(ratioText(null),'—');
+});
