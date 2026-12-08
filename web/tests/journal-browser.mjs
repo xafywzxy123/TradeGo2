@@ -129,6 +129,8 @@ try {
     assert.equal(await page.locator('.live-metrics .metric').nth(1).locator('strong').textContent(),'$25.00');
     assert.equal(await page.locator('.live-metrics .metric').filter({hasText:'平均持仓时间'}).locator('strong').textContent(),'2 小时');
     assert.equal(await page.locator('.trade-time').getByText('持仓 2 小时',{exact:true}).count(),1);
+    assert.equal(await page.locator('.trade-time').getByText('实际盈亏比 5.00:1',{exact:true}).count(),1);
+    assert.equal(await page.locator('.live-metrics .metric').filter({hasText:'平均实际盈亏比'}).locator('strong').textContent(),'5.00:1');
   }
   await addTrade('-10','2026-12-01T09:00','2026-12-01T08:30','30 分');
   await addTrade('4','2026-12-02T09:00');
@@ -140,6 +142,8 @@ try {
   await page.locator('#live-period').selectOption('2026-12');
   assert.equal(await page.locator('.live-metrics .metric').nth(1).locator('strong').textContent(),'-$6.00');
   assert.equal(await page.locator('.live-metrics .metric').filter({hasText:'平均持仓时间'}).locator('strong').textContent(),'30 分');
+  assert.equal(await page.locator('.live-metrics .metric').filter({hasText:'平均实际盈亏比'}).locator('strong').textContent(),'0.80:1');
+  assert.equal(await page.locator('.trade-time').getByText('实际盈亏比 —',{exact:true}).count(),1);
   await page.getByRole('button',{name:'分析',exact:true}).click();
   assert.equal(await page.locator('.analysis-extra .metric').filter({hasText:'平均实际盈亏比'}).locator('strong').textContent(),'2.90:1');
   assert.equal(await page.locator('.analysis-extra .metric').filter({hasText:'最大实际盈亏比'}).locator('strong').textContent(),'5.00:1');
