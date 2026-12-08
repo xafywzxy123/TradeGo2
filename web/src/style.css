@@ -344,6 +344,8 @@ main[class^="page-"] { min-width: 0 }
   background: #152838;
 }
 .price-movement .detail-fields dd { color: #c0dcff; font-variant-numeric: tabular-nums }
+.trade-editor .holding-preview { grid-column: 1 / -1; color: var(--muted); font-size: 13px }
+.holding-preview output { margin-inline-start: 6px; color: #c0dcff; font-variant-numeric: tabular-nums }
 .journal-notes {
   display: grid;
   gap: 12px;
