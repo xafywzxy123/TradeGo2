@@ -1,5 +1,6 @@
 import {tradeDay,periodKey,groupTrades,strategyIdsOf} from './analytics.js';
 import {tradeSequence,fromCents} from './metrics.js';
+import {averageHoldingDuration} from './holding-duration.js';
 // View-only helpers. Existing metrics and final_net_pnl remain authoritative.
 export function filterAnalytics(trades,{cycle,scope='cycle',from='',to='',symbol='',direction='',strategies=[]}={}){
  return trades.filter(t=>!t.deleted_at&&(scope!=='cycle'||t.cycle_id===cycle)
@@ -21,8 +22,7 @@ export function analysisSeries(trades,period){
  return groups.map(g=>({...g,...details.get(g.key)})).slice(-30);
 }
 export function behaviorStats(trades){
- const durations=trades.filter(t=>t.opened_at&&t.closed_at).map(t=>Date.parse(t.closed_at)-Date.parse(t.opened_at)).filter(n=>Number.isFinite(n)&&n>=0);
  const values=trades.map(t=>Number(t.final_net_pnl));
- return {duration:durations.length?durations.reduce((a,b)=>a+b,0)/durations.length:null, durationCount:durations.length,
+ return {...averageHoldingDuration(trades),
  best:values.length?values.reduce((a,b)=>Math.max(a,b)):null,worst:values.length?values.reduce((a,b)=>Math.min(a,b)):null};
 }

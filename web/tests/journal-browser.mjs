@@ -73,19 +73,23 @@ try {
     await device.getByRole('button',{name:'登录',exact:true}).click();
   }
 
-  async function addTrade(pnl,date){
+  async function addTrade(pnl,date,opened,duration){
     await page.getByRole('button',{name:'新增交易 · 记一笔'}).click();
     await page.getByLabel('最终净盈亏（USD）').fill(pnl);
     await page.getByLabel('平仓时间 · UTC+2').fill(date);
+    if(opened)await page.getByLabel('开仓时间 · UTC+2').fill(opened);
+    assert.equal(await page.locator('.holding-preview output').textContent(),duration??'—');
     await page.getByRole('button',{name:'保存交易',exact:true}).click();
     await page.getByRole('heading',{name:'交易详情',exact:true}).waitFor();
+    assert.equal(await page.locator('#editor dt').getByText('持仓时间',{exact:true}).locator('..').locator('dd').textContent(),duration??'—');
     await page.getByRole('button',{name:'关闭',exact:true}).click();
   }
   await login(page);
   await page.getByText('99 / 100 笔',{exact:true}).waitFor();
   assert.equal(await page.locator('#backtest-archive').count(),0);
-  await addTrade('1','2026-11-02T06:00');
+  await addTrade('1','2026-11-02T06:00','2026-11-01T23:30','6 小时 30 分');
   await page.getByText('100 / 100 笔',{exact:true}).waitFor();
+  assert.equal(await page.locator('.key-stats li').filter({hasText:'平均持仓时间'}).locator('strong').textContent(),'6 小时 30 分');
   assert.equal(await page.locator('#new-trade').count(),0);
   await page.locator('#backtest-archive').click();
   await page.getByLabel('我已确认其他设备没有待同步交易').check();
@@ -110,14 +114,16 @@ try {
   await page.getByRole('button',{name:'开启实盘记录',exact:true}).click();
   await page.locator('.live-period').waitFor();
   assert.equal(await page.locator('[data-live-range="month"]').getAttribute('aria-pressed'),'true');
-  await addTrade('25','2026-11-02T09:00');
+  await addTrade('25','2026-11-02T09:00','2026-11-02T07:00','2 小时');
   for(const [id,key] of [['month','2026-11'],['day','2026-11-02'],['year','2026']]){
     await page.locator('[data-live-range="'+id+'"]').click();
     await page.locator('#live-period').selectOption(key);
     assert.equal(await page.locator('.live-metrics .metric').first().locator('strong').textContent(),'1');
     assert.equal(await page.locator('.live-metrics .metric').nth(1).locator('strong').textContent(),'$25.00');
+    assert.equal(await page.locator('.live-metrics .metric').filter({hasText:'平均持仓时间'}).locator('strong').textContent(),'2 小时');
+    assert.equal(await page.locator('.trade-time').getByText('持仓 2 小时',{exact:true}).count(),1);
   }
-  await addTrade('-10','2026-12-01T09:00');
+  await addTrade('-10','2026-12-01T09:00','2026-12-01T08:30','30 分');
   await addTrade('4','2026-12-02T09:00');
   liveCash.push({id:'live-deposit',account_id:live.id,cycle_id:liveCycle.id,type:'deposit',amount:'40.00',
     occurred_at:'2026-12-01T12:00:00Z',created_at:'2026-12-01T12:00:00Z',deleted_at:null});
@@ -126,6 +132,10 @@ try {
   await page.locator('[data-live-range="month"]').click();
   await page.locator('#live-period').selectOption('2026-12');
   assert.equal(await page.locator('.live-metrics .metric').nth(1).locator('strong').textContent(),'-$6.00');
+  assert.equal(await page.locator('.live-metrics .metric').filter({hasText:'平均持仓时间'}).locator('strong').textContent(),'30 分');
+  await page.getByRole('button',{name:'分析',exact:true}).click();
+  assert.equal(await page.locator('#analysis-behavior .metric').filter({hasText:'平均持仓时间'}).locator('strong').textContent(),'1 小时 15 分');
+  await page.getByRole('button',{name:'首页',exact:true}).click();
   const cashChart=page.getByRole('img',{name:'资金变化曲线',exact:true});
   assert.deepEqual(await cashChart.locator('circle title').allTextContents(),['2026-12-01 $555.00','2026-12-02 $559.00']);
   const pnlChart=page.getByRole('img',{name:'累计净盈亏曲线',exact:true});
