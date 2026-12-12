@@ -1,0 +1,51 @@
+{
+  "source": "xafywzxy123/TradeGo2",
+  "base": "891a40bdb7382b77a964cc16727814ce0f8cd525",
+  "date": "2026-12-13",
+  "timezone": "Asia/Shanghai",
+  "restore": "在独立分支从原提交按路径还原所需文件，或将对应 .bak-6.2 原件复制回原路径。核对 SHA-256 后再决定是否合并。",
+  "files": [
+    {
+      "path": "docs/product-decision-continuity.md",
+      "backup": "_backup/gpt-6.2-before-migration/docs/product-decision-continuity.md.bak-6.2",
+      "blob": "ea7e96d8b23dfc6bf60f4268e6271fed128c5dad",
+      "bytes": 6794,
+      "sha256": "f794f248b1b852dcd65c2d3414f77d903460481f1fbfe2105758356555c39fee"
+    },
+    {
+      "path": "docs/analytics-and-calendar.md",
+      "backup": "_backup/gpt-6.2-before-migration/docs/analytics-and-calendar.md.bak-6.2",
+      "blob": "c76c2cdcb8a500ee78c4d9d0a08096b207b6cfd4",
+      "bytes": 951,
+      "sha256": "f3a9ed930ac8677d864d28cb60d31db7a282f3360224e3f495c3f9c6a0cc5362"
+    },
+    {
+      "path": "docs/review-settings.md",
+      "backup": "_backup/gpt-6.2-before-migration/docs/review-settings.md.bak-6.2",
+      "blob": "170612cde5184d065199caa8e39e55c0263b5be4",
+      "bytes": 745,
+      "sha256": "b5a4daeb35da669ccf804b6f0a333e8477adaf941ea417a3e245b703c52de188"
+    },
+    {
+      "path": "docs/trade-images.md",
+      "backup": "_backup/gpt-6.2-before-migration/docs/trade-images.md.bak-6.2",
+      "blob": "f5738e290cf6095b17241c234bb96da727e87a24",
+      "bytes": 936,
+      "sha256": "19c5da68e4d6b732b10f12180a1b022295413a7bba06434fbddedb1397884fc3"
+    },
+    {
+      "path": "docs/exports-and-reports.md",
+      "backup": "_backup/gpt-6.2-before-migration/docs/exports-and-reports.md.bak-6.2",
+      "blob": "78dc1971d0c64a417347522ab392a783ca4fc377",
+      "bytes": 3781,
+      "sha256": "c2b82f364a25620f277be8eff8d012fa1b5e7f51fd1190b89dccee5d2759f030"
+    },
+    {
+      "path": "docs/final-requirements-45.1.1.md",
+      "backup": "_backup/gpt-6.2-before-migration/docs/final-requirements-45.1.1.md.bak-6.2",
+      "blob": "4bee2cfaca3972921850dee8928909ddf3982146",
+      "bytes": 2970,
+      "sha256": "8d42ecf55abee9ccbcc5935867947fc76ff41a7e473df691812a0e79c30dcf96"
+    }
+  ]
+}
